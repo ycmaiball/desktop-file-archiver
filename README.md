@@ -10,7 +10,7 @@
 ## ⬇️ 直接下载（Windows 用户）
 
 1. 打开本仓库的 [**Releases**](../../releases/latest) 页面；
-2. 下载 `桌面文件智能归档管家.exe`；
+2. 下载 `desktop-file-archiver-v1.0.0.exe`（后续版本为 `desktop-file-archiver-*.exe`）；
 3. 双击运行即可，**无需安装 Python 或任何依赖**。
 
 > 单文件绿色版，约 26 MB。首次运行会在 exe 同目录生成 `data/` 文件夹保存数据库与日志；卸载直接删除 exe 与该文件夹即可。
