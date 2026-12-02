@@ -1,0 +1,856 @@
+'use strict';
+
+/* ===================================================================
+   桌面文件智能归档管家 · 前端逻辑（原生 JS，无任何外网依赖）
+   通过 window.pywebview.api 与 Python 后端通信。
+   =================================================================== */
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+const state = {
+  settings: {},
+  rules: [],
+  stats: null,
+  files: [],
+  folder: '',
+  folderId: null,
+  mode: '', // 'ai' | 'local' | ''
+  batches: [],
+};
+
+/* ---------------- 基础工具 ---------------- */
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+function apiReady() { return window.pywebview && window.pywebview.api; }
+function call(name, ...args) {
+  return new Promise((resolve, reject) => {
+    const api = apiReady();
+    if (!api || typeof api[name] !== 'function') {
+      reject(new Error('后端尚未就绪，请稍候再试'));
+      return;
+    }
+    try {
+      Promise.resolve(api[name](...args)).then(resolve).catch(reject);
+    } catch (e) { reject(e); }
+  });
+}
+function baseName(p) { return String(p || '').split(/[\\/]/).pop(); }
+function isLocalUrl(u) { return /localhost|127\.0\.0\.1|0\.0\.0\.0/i.test(u || ''); }
+
+/* ---------------- Toast ---------------- */
+function toast(msg, type = 'success', ms = 2800) {
+  const icons = { success: 'i-check', error: 'i-close', warn: 'i-alert', info: 'i-spark' };
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.innerHTML = `<svg><use href="#${icons[type] || 'i-check'}"></use></svg><span></span>`;
+  el.querySelector('span').textContent = msg;
+  $('#toast').appendChild(el);
+  setTimeout(() => {
+    el.classList.add('out');
+    setTimeout(() => el.remove(), 260);
+  }, ms);
+}
+
+/* ---------------- Loading ---------------- */
+let loadingCount = 0;
+function showLoading(text) {
+  loadingCount++;
+  $('#loadingText').textContent = text || '处理中…';
+  $('#loading').classList.remove('hidden');
+}
+function hideLoading() {
+  loadingCount = Math.max(0, loadingCount - 1);
+  if (loadingCount === 0) $('#loading').classList.add('hidden');
+}
+
+/* ---------------- 模态框 ---------------- */
+function openModal(title, html, buttons) {
+  $('#modalTitle').textContent = title;
+  $('#modalBody').innerHTML = html;
+  const foot = $('#modalFoot');
+  foot.innerHTML = '';
+  (buttons || []).forEach((b) => {
+    const btn = document.createElement('button');
+    btn.className = 'btn ' + (b.cls || 'ghost');
+    btn.textContent = b.text;
+    btn.addEventListener('click', b.onClick);
+    foot.appendChild(btn);
+  });
+  $('#modal').classList.remove('hidden');
+}
+function closeModal() { $('#modal').classList.add('hidden'); }
+
+/* ---------------- 页面切换 ---------------- */
+const PAGE_META = {
+  archive: ['智能归档', '扫描文件夹，AI 帮你把文件归置得井井有条'],
+  history: ['历史与统计', '查看归档批次、分类分布与已归档文件'],
+  settings: ['规则与设置', '配置自定义规则与 AI 接口'],
+};
+function showPage(name) {
+  $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.page === name));
+  $$('.page').forEach((p) => p.classList.toggle('active', p.id === 'page-' + name));
+  const m = PAGE_META[name] || PAGE_META.archive;
+  $('#pageTitle').textContent = m[0];
+  $('#pageSub').textContent = m[1];
+  if (name === 'history') loadHistory();
+  if (name === 'settings') renderSettings();
+}
+
+/* ---------------- 初始化 ---------------- */
+let booted = false;
+async function init() {
+  if (booted) return;
+  booted = true;
+  bindEvents();
+  try {
+    const res = await call('get_bootstrap');
+    if (res && res.ok) {
+      state.settings = res.settings || {};
+      state.rules = res.rules || [];
+      state.stats = res.stats || null;
+      renderAiStatus();
+      renderSettings();
+      if (res.data_dir) $('#dataDirHint').textContent = '数据库位置：' + res.data_dir;
+    }
+  } catch (e) {
+    toast('初始化失败：' + e.message, 'error');
+  }
+}
+
+/* ---------------- 事件绑定 ---------------- */
+function bindEvents() {
+  $$('.nav-item').forEach((btn) => btn.addEventListener('click', () => showPage(btn.dataset.page)));
+
+  // 归档页
+  $('#btnPickStart').addEventListener('click', pickFolder);
+  $('#btnPickOther').addEventListener('click', pickFolder);
+  $('#btnSampleStart').addEventListener('click', genSample);
+  $('#btnTopSample').addEventListener('click', genSample);
+  $('#btnGenSample').addEventListener('click', genSample);
+  $('#btnRescan').addEventListener('click', () => state.folder && loadFolder(state.folder));
+  $('#btnAnalyze').addEventListener('click', () => runAnalyze());
+  $('#btnFallback').addEventListener('click', () => doLocal());
+  $('#btnLocal').addEventListener('click', () => doLocal());
+  $('#btnExecute').addEventListener('click', executeArchive);
+  $('#chkRecursive').addEventListener('change', () => state.folder && loadFolder(state.folder));
+  $('#chkAll').addEventListener('change', (e) => {
+    state.files.forEach((f) => { f.selected = e.target.checked; });
+    renderFiles();
+  });
+
+  // 文件表格事件委托
+  $('#fileTbody').addEventListener('change', (e) => {
+    if (e.target.classList.contains('row-check')) {
+      const idx = Number(e.target.dataset.idx);
+      state.files[idx].selected = e.target.checked;
+      updateSelection();
+    }
+  });
+  $('#fileTbody').addEventListener('input', (e) => {
+    if (e.target.classList.contains('cell-input')) {
+      const idx = Number(e.target.dataset.idx);
+      state.files[idx][e.target.dataset.field] = e.target.value;
+      updateRowFlag(idx);
+    }
+  });
+
+  // 历史页
+  $('#btnRefreshHistory').addEventListener('click', loadHistory);
+  $('#btnSearch').addEventListener('click', doSearch);
+  $('#searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
+  $('#batchTbody').addEventListener('click', onBatchAction);
+  $('#searchResults').addEventListener('click', onSearchAction);
+
+  // 设置页
+  $('#ruleForm').addEventListener('submit', addRule);
+  $('#ruleList').addEventListener('change', onRuleToggle);
+  $('#ruleList').addEventListener('click', onRuleDelete);
+  $('#btnSaveAI').addEventListener('click', saveAI);
+  $('#btnTest').addEventListener('click', testConnection);
+  $('#btnSaveGeneral').addEventListener('click', saveGeneral);
+  $('#btnToggleKey').addEventListener('click', () => {
+    const input = $('#setApiKey');
+    input.type = input.type === 'password' ? 'text' : 'password';
+    $('#btnToggleKey').textContent = input.type === 'password' ? '显示' : '隐藏';
+  });
+
+  // 模态框
+  $('#modalClose').addEventListener('click', closeModal);
+  $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+}
+
+/* ===================================================================
+   归档页
+   =================================================================== */
+async function pickFolder() {
+  try {
+    const res = await call('choose_folder');
+    if (res && res.ok && res.path) await loadFolder(res.path);
+  } catch (e) { toast('选择文件夹失败：' + e.message, 'error'); }
+}
+
+async function loadFolder(path) {
+  if (!path) return;
+  showLoading('正在扫描目录…');
+  try {
+    const recursive = $('#chkRecursive').checked;
+    const res = await call('scan', path, recursive);
+    if (!res.ok) { toast(res.error || '扫描失败', 'error'); return; }
+
+    state.folder = res.folder;
+    state.folderId = res.folder_id;
+    state.files = (res.files || []).map((f) => ({
+      ...f,
+      selected: true,
+      target_folder: '',
+      new_filename: f.name,
+      reason: '',
+      is_duplicate: false,
+      duplicate_group: '',
+    }));
+
+    showWorkspace();
+    renderFolderMeta(res.skipped || {});
+    if (state.files.length === 0) {
+      showScanEmpty();
+      toast('该目录没有需要整理的文件', 'info');
+    } else {
+      $('#scanEmpty').classList.add('hidden');
+      $('#fileTableWrap').classList.remove('hidden');
+      renderFiles();
+      updateSelection();
+      await runAnalyze();
+    }
+  } catch (e) {
+    toast('扫描失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function showWorkspace() {
+  $('#archiveEmpty').classList.add('hidden');
+  $('#archiveWorkspace').classList.remove('hidden');
+  $('#folderPath').textContent = state.folder;
+  $('#folderPath').title = state.folder;
+}
+function renderFolderMeta(skipped) {
+  const parts = [`${state.files.length} 个待整理文件`];
+  if (skipped.hidden) parts.push(`隐藏 ${skipped.hidden}`);
+  if (skipped.ignored) parts.push(`忽略后缀 ${skipped.ignored}`);
+  if (skipped.too_large) parts.push(`超大跳过 ${skipped.too_large}`);
+  const time = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  $('#folderMeta').textContent = parts.join(' · ') + ` · 扫描于 ${time}`;
+  $('#scanInfo').textContent = '';
+}
+function showScanEmpty() {
+  $('#fileTableWrap').classList.add('hidden');
+  $('#scanEmpty').classList.remove('hidden');
+  $('#scanEmpty').classList.remove('hidden');
+}
+
+function renderFiles() {
+  const tbody = $('#fileTbody');
+  tbody.innerHTML = state.files.map((f, i) => {
+    const todo = !f.target_folder || f.target_folder === '待人工确认';
+    const dup = f.is_duplicate ? `<span class="flag dup" title="${esc(f.duplicate_group || '')}">重复/多版本</span>` : '';
+    const todoFlag = todo ? `<span class="flag todo">待确认</span>` : `<span class="flag ok">已分类</span>`;
+    return `<tr data-idx="${i}">
+      <td class="col-check"><input type="checkbox" class="row-check" data-idx="${i}" ${f.selected ? 'checked' : ''}></td>
+      <td class="col-name"><div class="fname">${esc(f.name)}</div><div class="fmeta">${esc(f.size_text)} · ${esc(f.mtime)}</div></td>
+      <td><input class="cell-input" data-idx="${i}" data-field="target_folder" value="${esc(f.target_folder || '')}" placeholder="待人工确认"></td>
+      <td><input class="cell-input" data-idx="${i}" data-field="new_filename" value="${esc(f.new_filename || f.name)}"></td>
+      <td class="col-reason">${esc(f.reason || '—')}</td>
+      <td class="col-flag">${dup}${todoFlag}</td>
+    </tr>`;
+  }).join('');
+  $('#totalCount').textContent = state.files.length;
+}
+
+function updateRowFlag(idx) {
+  const f = state.files[idx];
+  const row = $(`#fileTbody tr[data-idx="${idx}"]`);
+  if (!row) return;
+  const cell = row.querySelector('.col-flag');
+  const todo = !f.target_folder || f.target_folder === '待人工确认';
+  const dup = f.is_duplicate ? `<span class="flag dup">重复/多版本</span>` : '';
+  cell.innerHTML = dup + (todo ? '<span class="flag todo">待确认</span>' : '<span class="flag ok">已分类</span>');
+}
+
+function updateSelection() {
+  const n = state.files.filter((f) => f.selected).length;
+  $('#selCount').textContent = n;
+  $('#btnExecute').disabled = n === 0;
+  $('#chkAll').checked = state.files.length > 0 && n === state.files.length;
+  $('#chkAll').indeterminate = n > 0 && n < state.files.length;
+}
+
+async function runAnalyze() {
+  if (!state.files.length) return;
+  const s = state.settings;
+  const configured = s.api_base_url && (s.api_key || isLocalUrl(s.api_base_url));
+  if (!configured) {
+    await doLocal('未检测到 AI 接口配置，已自动使用本地规则生成建议。');
+    return;
+  }
+  showLoading('AI 正在分析文件内容…');
+  try {
+    const payload = state.files.map((f) => ({
+      file_id: f.file_id, name: f.name, ext: f.ext,
+      size_text: f.size_text, mtime: f.mtime, summary: f.summary || '',
+    }));
+    const res = await call('analyze', state.folder, state.folderId, payload);
+    if (res && res.ok) {
+      applyItems(res.items || [], 'ai');
+      state.mode = 'ai';
+      renderFiles();
+      updateSelection();
+      hideBanner();
+      toast(`AI 已生成 ${ (res.items || []).length } 条归档建议`, 'success');
+    } else {
+      state.mode = 'none';
+      showBanner((res && res.error) || 'AI 分析失败', true);
+      toast('AI 分析失败，可点击横幅按钮降级为本地规则整理', 'error', 3600);
+    }
+  } catch (e) {
+    state.mode = 'none';
+    showBanner('AI 服务连接失败：' + e.message, true);
+    toast('AI 服务连接失败', 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+async function doLocal(reasonText) {
+  if (!state.files.length) return;
+  showLoading('正在按本地规则生成建议…');
+  try {
+    const payload = state.files.map((f) => ({ file_id: f.file_id, name: f.name, ext: f.ext }));
+    const res = await call('local_analyze', payload, state.folder);
+    if (res && res.ok) {
+      applyItems(res.items || [], 'local');
+      state.mode = 'local';
+      renderFiles();
+      updateSelection();
+      if (reasonText) showBanner(reasonText, false); else hideBanner();
+      toast('已按本地规则生成归档建议', 'success');
+    } else {
+      toast((res && res.error) || '本地规则生成失败', 'error');
+    }
+  } catch (e) {
+    toast('本地规则生成失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function applyItems(items, mode) {
+  const map = {};
+  (items || []).forEach((it) => { map[it.file_id] = it; });
+  state.files.forEach((f) => {
+    const it = map[f.file_id];
+    if (it) {
+      f.target_folder = it.target_folder || '待人工确认';
+      f.new_filename = it.new_filename || f.name;
+      f.reason = it.reason || '';
+      f.is_duplicate = !!it.is_duplicate;
+      f.duplicate_group = it.duplicate_group || '';
+    } else if (mode === 'ai') {
+      f.target_folder = '待人工确认';
+      f.reason = 'AI 未返回该文件建议';
+      f.is_duplicate = false;
+    }
+  });
+}
+
+function showBanner(msg, canFallback) {
+  $('#aiBannerText').textContent = msg;
+  $('#aiBanner').classList.remove('hidden');
+  $('#btnFallback').classList.toggle('hidden', !canFallback);
+}
+function hideBanner() { $('#aiBanner').classList.add('hidden'); }
+
+function executeArchive() {
+  const selected = state.files.filter((f) => f.selected);
+  if (!selected.length) { toast('请至少勾选一个文件', 'warn'); return; }
+  const pending = selected.filter((f) => !f.target_folder || f.target_folder === '待人工确认').length;
+  let html = `<p>即将把 <b>${selected.length}</b> 个文件移动到建议目录，并在数据库中记录本次批次，支持一键撤销。</p>`;
+  if (pending) html += `<p class="err-text">其中 ${pending} 个文件目标目录为「待人工确认」，它们会被放入该文件夹。</p>`;
+  html += `<p class="muted">移动过程中若遇到文件被占用或无权限，会自动跳过并标红，不会中断整批任务。</p>`;
+  openModal('确认归档', html, [
+    { text: '取消', cls: 'ghost', onClick: closeModal },
+    { text: '确认归档', cls: 'primary', onClick: () => { closeModal(); doExecute(selected); } },
+  ]);
+}
+
+async function doExecute(selected) {
+  showLoading('正在安全移动文件…');
+  try {
+    const items = selected.map((f) => ({
+      path: f.path,
+      target_folder: f.target_folder || '待人工确认',
+      new_filename: f.new_filename || f.name,
+      ai_category: f.target_folder || '待人工确认',
+      ai_reason: f.reason || '',
+      is_duplicate: f.is_duplicate ? 1 : 0,
+      duplicate_group: f.duplicate_group || '',
+    }));
+    const res = await call('execute_archive', state.folderId, state.folder, items);
+    if (res && res.ok) {
+      await refreshStatsQuiet();
+      showResultModal(res);
+    } else {
+      toast((res && res.error) || '归档失败', 'error');
+    }
+  } catch (e) {
+    toast('归档失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function showResultModal(res) {
+  const failed = (res.results || []).filter((r) => r.status !== 'moved');
+  let html = `<div class="summary-grid">
+    <div class="summary-box"><div class="n" style="color:#047857">${res.moved}</div><div class="l">成功移动</div></div>
+    <div class="summary-box"><div class="n" style="color:#b91c1c">${res.failed}</div><div class="l">失败 / 跳过</div></div>
+    <div class="summary-box"><div class="n">${res.total}</div><div class="l">总处理</div></div>
+  </div>`;
+  if (failed.length) {
+    html += `<p class="err-text">以下文件未能移动：</p><ul style="padding-left:18px;margin:6px 0;">`;
+    failed.forEach((r) => {
+      html += `<li>${esc(baseName(r.original_path))} — ${esc(r.error || '未知错误')}</li>`;
+    });
+    html += `</ul>`;
+  }
+  html += `<p class="muted">本次批次已记录，可在「历史与统计」中查看明细或一键撤销。</p>`;
+  openModal('归档完成', html, [
+    { text: '查看历史', cls: 'outline', onClick: () => { closeModal(); showPage('history'); } },
+    { text: '完成', cls: 'primary', onClick: () => { closeModal(); if (state.folder) loadFolder(state.folder); } },
+  ]);
+}
+
+async function refreshStatsQuiet() {
+  try {
+    const res = await call('get_stats');
+    if (res && res.ok) { state.stats = res.stats; renderStats(); }
+  } catch (e) { /* 忽略静默失败 */ }
+}
+
+/* ===================================================================
+   历史与统计
+   =================================================================== */
+async function loadHistory() {
+  showLoading('加载历史记录…');
+  try {
+    const [b, s] = await Promise.all([call('list_batches'), call('get_stats')]);
+    if (b && b.ok) { state.batches = b.batches || []; renderBatches(); }
+    if (s && s.ok) { state.stats = s.stats; renderStats(); renderCharts(); }
+  } catch (e) {
+    toast('加载历史失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function renderStats() {
+  const st = state.stats || {};
+  $('#statTotal').textContent = st.total_files || 0;
+  $('#statBatches').textContent = st.batch_total || 0;
+  $('#statDup').textContent = st.duplicate_files || 0;
+  $('#statFolders').textContent = st.folder_count || 0;
+}
+
+function renderCharts() {
+  const st = state.stats || {};
+  const cats = st.categories || [];
+  const catBox = $('#chartCats');
+  if (!cats.length) {
+    catBox.innerHTML = '<div class="chart-empty">暂无分类数据，完成一次归档后即可看到分布。</div>';
+  } else {
+    const max = Math.max(...cats.map((c) => c.count), 1);
+    catBox.innerHTML = cats.map((c) => `
+      <div class="cat-row">
+        <div class="cat-label" title="${esc(c.category)}">${esc(c.category)}</div>
+        <div class="cat-track"><div class="cat-fill" style="width:${Math.max(6, (c.count / max) * 100)}%"></div></div>
+        <div class="cat-value">${c.count}</div>
+      </div>`).join('');
+  }
+
+  const trend = st.trend || [];
+  const trendBox = $('#chartTrend');
+  const maxT = Math.max(...trend.map((t) => t.count), 1);
+  if (!trend.length) {
+    trendBox.innerHTML = '<div class="chart-empty">暂无趋势数据</div>';
+  } else {
+    trendBox.innerHTML = trend.map((t) => {
+      const h = t.count ? Math.max(6, (t.count / maxT) * 96) : 4;
+      const d = t.date ? t.date.slice(5) : '';
+      return `<div class="trend-col">
+        <div class="trend-val">${t.count}</div>
+        <div class="trend-bar ${t.count ? '' : 'zero'}" style="height:${h}px"></div>
+        <div class="trend-date">${d}</div>
+      </div>`;
+    }).join('');
+  }
+}
+
+function renderBatches() {
+  const list = state.batches || [];
+  const tbody = $('#batchTbody');
+  const tableScroll = tbody.closest('.table-scroll');
+  if (!list.length) {
+    tbody.innerHTML = '';
+    tableScroll.classList.add('hidden');
+    $('#batchEmpty').classList.remove('hidden');
+    return;
+  }
+  tableScroll.classList.remove('hidden');
+  $('#batchEmpty').classList.add('hidden');
+  tbody.innerHTML = list.map((b) => {
+    const statusText = b.status === 'applied' ? '已归档' : '已撤销';
+    const canRollback = b.status === 'applied';
+    return `<tr>
+      <td>${esc(b.created_at || '')}</td>
+      <td><div class="fname" style="font-size:12.5px">${esc(b.folder_alias || baseName(b.folder_path))}</div>
+        <div class="fmeta" title="${esc(b.folder_path || '')}">${esc(b.folder_path || '')}</div></td>
+      <td><b>${b.moved_count || 0}</b> / ${b.total_files || 0}</td>
+      <td><span class="status-badge ${b.status}">${statusText}</span></td>
+      <td><div class="row-actions">
+        <button class="mini-btn" data-act="detail" data-id="${b.id}">明细</button>
+        ${canRollback ? `<button class="mini-btn" data-act="rollback" data-id="${b.id}">一键撤销</button>` : ''}
+        <button class="mini-btn danger" data-act="delete" data-id="${b.id}">删除</button>
+      </div></td>
+    </tr>`;
+  }).join('');
+}
+
+async function onBatchAction(e) {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const id = Number(btn.dataset.id);
+  const act = btn.dataset.act;
+  if (act === 'detail') return showBatchDetail(id);
+  if (act === 'rollback') return confirmRollback(id);
+  if (act === 'delete') return confirmDelete(id);
+}
+
+async function showBatchDetail(id) {
+  showLoading('加载批次明细…');
+  try {
+    const res = await call('batch_detail', id);
+    if (!res.ok) { toast(res.error || '加载失败', 'error'); return; }
+    const ops = res.operations || [];
+    let html = `<p class="muted">批次 #${id} · ${esc(res.batch.created_at || '')} · 共 ${ops.length} 条操作</p>`;
+    html += `<table class="detail-table"><thead><tr><th>文件</th><th>目标分类</th><th>状态</th></tr></thead><tbody>`;
+    ops.forEach((o) => {
+      const stMap = { moved: '已移动', rolled_back: '已撤销', failed: '失败', skipped: '跳过' };
+      const cls = o.op_status === 'failed' ? 'err-text' : (o.op_status === 'moved' ? 'ok-text' : '');
+      const name = baseName(o.original_path);
+      const err = o.error_msg ? `<div class="muted" style="font-size:11px">${esc(o.error_msg)}</div>` : '';
+      html += `<tr><td>${esc(name)}${err}</td><td>${esc(o.ai_category || '')}</td>
+        <td><span class="${cls}">${stMap[o.op_status] || o.op_status}</span></td></tr>`;
+    });
+    html += `</tbody></table>`;
+    openModal('批次明细', html, [{ text: '关闭', cls: 'primary', onClick: closeModal }]);
+  } catch (e) {
+    toast('加载明细失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function confirmRollback(id) {
+  openModal('确认撤销该批次？', `<p>将把该批次中已移动的文件按记录逐一恢复到原位置，并更新批次状态为「已撤销」。</p>
+    <p class="muted">若原位置已存在同名文件或文件被占用，对应条目会跳过并提示。此操作不会删除文件内容。</p>`,
+    [
+      { text: '取消', cls: 'ghost', onClick: closeModal },
+      { text: '确认撤销', cls: 'danger', onClick: () => { closeModal(); doRollback(id); } },
+    ]);
+}
+
+async function doRollback(id) {
+  showLoading('正在撤销归档…');
+  try {
+    const res = await call('rollback', id);
+    if (res && res.ok) {
+      toast(res.message || '撤销完成', res.remaining ? 'warn' : 'success', 3400);
+      await loadHistory();
+    } else {
+      toast((res && res.error) || '撤销失败', 'error');
+    }
+  } catch (e) {
+    toast('撤销失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function confirmDelete(id) {
+  openModal('删除历史记录？', `<p>将删除批次 #${id} 的历史记录与操作明细。</p>
+    <p class="err-text">注意：仅删除数据库记录，已归档到磁盘的文件不会移动或删除。</p>`,
+    [
+      { text: '取消', cls: 'ghost', onClick: closeModal },
+      { text: '删除记录', cls: 'danger', onClick: () => { closeModal(); doDeleteBatch(id); } },
+    ]);
+}
+
+async function doDeleteBatch(id) {
+  showLoading('删除中…');
+  try {
+    const res = await call('delete_batch', id);
+    if (res && res.ok) { toast('历史记录已删除', 'success'); await loadHistory(); }
+    else toast((res && res.error) || '删除失败', 'error');
+  } catch (e) {
+    toast('删除失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+async function doSearch() {
+  const kw = $('#searchInput').value.trim();
+  if (!kw) { toast('请输入搜索关键词', 'warn'); return; }
+  showLoading('搜索中…');
+  try {
+    const res = await call('search', kw);
+    if (res && res.ok) renderSearch(res.results || [], kw);
+  } catch (e) {
+    toast('搜索失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function renderSearch(results, kw) {
+  const box = $('#searchResults');
+  const empty = $('#searchEmpty');
+  if (!results.length) {
+    box.innerHTML = '';
+    empty.classList.remove('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+  box.innerHTML = results.map((r) => `
+    <div class="result-row">
+      <div class="result-icon"><svg><use href="#i-folder"></use></svg></div>
+      <div class="result-main">
+        <div class="result-name" title="${esc(r.new_path)}">${esc(baseName(r.new_path) || baseName(r.original_path))}</div>
+        <div class="result-sub" title="${esc(r.new_path)}">${esc(r.new_path)}</div>
+      </div>
+      <span class="result-cat">${esc(r.ai_category || '未分类')}</span>
+      <button class="mini-btn" data-act="open" data-path="${esc(r.new_path)}">打开</button>
+      <button class="mini-btn" data-act="reveal" data-path="${esc(r.new_path)}">定位</button>
+    </div>`).join('');
+}
+
+async function onSearchAction(e) {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const path = btn.dataset.path;
+  try {
+    const res = btn.dataset.act === 'open'
+      ? await call('open_file', path)
+      : await call('reveal_file', path);
+    if (res && !res.ok) toast(res.error || '操作失败', 'error');
+  } catch (err) {
+    toast('操作失败：' + err.message, 'error');
+  }
+}
+
+/* ===================================================================
+   规则与设置
+   =================================================================== */
+function renderSettings() {
+  $('#setBaseUrl').value = state.settings.api_base_url || '';
+  $('#setApiKey').value = state.settings.api_key || '';
+  $('#setModel').value = state.settings.model_name || '';
+  $('#setIgnoreExts').value = state.settings.ignore_exts || '';
+  renderRules();
+}
+
+function renderRules() {
+  const box = $('#ruleList');
+  const rules = state.rules || [];
+  if (!rules.length) {
+    box.innerHTML = '<div class="rule-empty">还没有自定义规则，添加一条试试（例如：文件名包含「发票」→ 归入「发票凭证」）</div>';
+    return;
+  }
+  box.innerHTML = rules.map((r) => {
+    const tag = r.match_type === 'ext' ? '扩展名' : '关键字';
+    return `<div class="rule-item ${r.enabled ? '' : 'disabled'}">
+      <span class="rule-tag ${r.match_type}">${tag}</span>
+      <div class="rule-main">
+        <div class="rule-pattern">${esc(r.pattern)}</div>
+        <div class="rule-target"><span class="rule-arrow">→</span> ${esc(r.target_folder)}</div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" data-act="toggle" data-id="${r.id}" ${r.enabled ? 'checked' : ''}>
+        <span></span>
+      </label>
+      <button class="mini-btn danger" data-act="del" data-id="${r.id}">删除</button>
+    </div>`;
+  }).join('');
+}
+
+async function addRule(e) {
+  e.preventDefault();
+  const pattern = $('#rulePattern').value.trim();
+  const matchType = $('#ruleType').value;
+  const target = $('#ruleTarget').value.trim();
+  if (!pattern || !target) { toast('请填写关键字与目标目录', 'warn'); return; }
+  showLoading('添加规则…');
+  try {
+    const res = await call('add_rule', pattern, matchType, target);
+    if (res && res.ok) {
+      $('#rulePattern').value = '';
+      $('#ruleTarget').value = '';
+      await reloadRules();
+      toast('规则已添加', 'success');
+    } else toast((res && res.error) || '添加失败', 'error');
+  } catch (err) {
+    toast('添加失败：' + err.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+async function reloadRules() {
+  const res = await call('list_rules');
+  if (res && res.ok) { state.rules = res.rules || []; renderRules(); }
+}
+
+async function onRuleToggle(e) {
+  const inp = e.target.closest('[data-act="toggle"]');
+  if (!inp) return;
+  try {
+    const res = await call('toggle_rule', Number(inp.dataset.id), inp.checked);
+    if (res && res.ok) {
+      state.rules = state.rules.map((r) => r.id === Number(inp.dataset.id) ? { ...r, enabled: inp.checked ? 1 : 0 } : r);
+      renderRules();
+      toast(inp.checked ? '规则已启用' : '规则已停用', 'info');
+    }
+  } catch (err) { toast('操作失败：' + err.message, 'error'); }
+}
+
+async function onRuleDelete(e) {
+  const btn = e.target.closest('[data-act="del"]');
+  if (!btn) return;
+  try {
+    const res = await call('delete_rule', Number(btn.dataset.id));
+    if (res && res.ok) { await reloadRules(); toast('规则已删除', 'success'); }
+  } catch (err) { toast('删除失败：' + err.message, 'error'); }
+}
+
+async function saveAI() {
+  const data = {
+    api_base_url: $('#setBaseUrl').value.trim(),
+    api_key: $('#setApiKey').value.trim(),
+    model_name: $('#setModel').value.trim(),
+  };
+  showLoading('保存中…');
+  try {
+    const res = await call('save_settings', data);
+    if (res && res.ok) {
+      state.settings = res.settings;
+      renderAiStatus();
+      toast('AI 接口设置已保存', 'success');
+    } else toast((res && res.error) || '保存失败', 'error');
+  } catch (e) {
+    toast('保存失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+async function testConnection() {
+  const data = {
+    api_base_url: $('#setBaseUrl').value.trim(),
+    api_key: $('#setApiKey').value.trim(),
+    model_name: $('#setModel').value.trim(),
+  };
+  const box = $('#aiTestResult');
+  box.classList.remove('hidden', 'ok', 'err');
+  box.textContent = '正在测试连接…';
+  showLoading('正在测试 AI 连接…');
+  try {
+    const res = await call('test_connection', data);
+    if (res && res.ok) {
+      box.classList.add('ok');
+      box.textContent = '✓ ' + (res.message || '连接成功');
+      toast('AI 连接正常', 'success');
+    } else {
+      box.classList.add('err');
+      box.textContent = '✗ ' + ((res && res.message) || '连接失败');
+      toast('AI 连接失败', 'error');
+    }
+  } catch (e) {
+    box.classList.add('err');
+    box.textContent = '✗ ' + e.message;
+  } finally {
+    hideLoading();
+  }
+}
+
+async function saveGeneral() {
+  showLoading('保存中…');
+  try {
+    const res = await call('save_settings', { ignore_exts: $('#setIgnoreExts').value.trim() });
+    if (res && res.ok) { state.settings = res.settings; toast('忽略设置已保存', 'success'); }
+    else toast((res && res.error) || '保存失败', 'error');
+  } catch (e) {
+    toast('保存失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function renderAiStatus() {
+  const s = state.settings;
+  const el = $('#aiStatus');
+  const ok = s.api_base_url && (s.api_key || isLocalUrl(s.api_base_url));
+  el.classList.toggle('ok', !!ok);
+  el.classList.toggle('warn', !ok);
+  el.querySelector('.txt').textContent = ok ? 'AI 已配置' : '未配置 AI（可用本地规则）';
+}
+
+/* ===================================================================
+   示例文件
+   =================================================================== */
+async function genSample() {
+  showLoading('正在生成示例杂乱文件夹…');
+  try {
+    const res = await call('generate_samples', null);
+    if (res && res.ok) {
+      state.settings.last_folder = res.folder;
+      const chips = (res.created || []).map((n) => `<span class="file-chip">${esc(n)}</span>`).join('');
+      let html = `<p>已在以下目录生成 <b>${res.created.length}</b> 个示例文件：</p>
+        <p class="muted" style="word-break:break-all">${esc(res.folder)}</p><div>${chips}</div>`;
+      if (res.errors && res.errors.length) {
+        html += `<p class="err-text" style="margin-top:10px">部分文件生成失败：</p><ul style="padding-left:18px">` +
+          res.errors.map((x) => `<li>${esc(x)}</li>`).join('') + `</ul>`;
+      }
+      openModal('示例文件夹已生成', html, [
+        { text: '关闭', cls: 'ghost', onClick: closeModal },
+        { text: '立即扫描该目录', cls: 'primary', onClick: () => { closeModal(); $('#chkRecursive').checked = false; loadFolder(res.folder); } },
+      ]);
+      toast(`已生成 ${res.created.length} 个示例文件`, 'success');
+    } else if (res && res.error && res.error !== '已取消') {
+      toast(res.error, 'error');
+    }
+  } catch (e) {
+    toast('生成示例失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+/* ---------------- 启动 ---------------- */
+if (apiReady()) init();
+else window.addEventListener('pywebviewready', init);
+document.addEventListener('DOMContentLoaded', () => { if (apiReady()) init(); });

@@ -1,0 +1,214 @@
+# -*- coding: utf-8 -*-
+"""目录扫描与文档内容解析模块。
+
+职责（代码侧控制权）：
+  - 遍历目录、过滤隐藏文件 / 忽略后缀 / 超大文件；
+  - 从 PDF / Word / PPT / 纯文本中提取前 500 字作为摘要；
+  - 解析失败（文件损坏、加密、无权限）一律降级为空摘要，绝不抛异常中断整批扫描。
+"""
+import os
+import hashlib
+import datetime
+
+# 可直接读取的纯文本后缀
+TEXT_EXTS = {".txt", ".md", ".markdown", ".csv", ".json", ".log", ".ini", ".py", ".js", ".html", ".htm"}
+PDF_EXTS = {".pdf"}
+DOCX_EXTS = {".docx", ".doc"}
+PPTX_EXTS = {".pptx", ".ppt"}
+
+MAX_FILE_SIZE_MB = 200  # 超过 200MB 的文件不再解析/归档
+
+
+def file_id_for(path: str) -> str:
+    """基于完整路径生成稳定且唯一的文件标识。"""
+    return "f" + hashlib.md5(os.path.abspath(path).encode("utf-8")).hexdigest()[:10]
+
+
+def _read_text_plain(path: str, max_chars: int) -> str:
+    for enc in ("utf-8", "gbk", "utf-16", "latin-1"):
+        try:
+            with open(path, "r", encoding=enc, errors="strict") as f:
+                return f.read(max_chars)
+        except (UnicodeDecodeError, UnicodeError):
+            continue
+        except Exception:
+            break
+    # 最后一次宽松读取
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read(max_chars)
+    except Exception:
+        return ""
+
+
+def _read_pdf(path: str, max_chars: int) -> str:
+    from pypdf import PdfReader
+
+    reader = PdfReader(path)
+    if getattr(reader, "is_encrypted", False):
+        try:
+            reader.decrypt("")
+        except Exception:
+            return ""
+    chunks = []
+    for page in reader.pages[:2]:  # 只读前 2 页
+        try:
+            chunks.append(page.extract_text() or "")
+        except Exception:
+            continue
+        if sum(len(c) for c in chunks) >= max_chars:
+            break
+    return "\n".join(chunks)
+
+
+def _read_docx(path: str, max_chars: int) -> str:
+    import docx
+
+    doc = docx.Document(path)
+    chunks = []
+    for para in doc.paragraphs:  # 读取段落文本
+        if para.text and para.text.strip():
+            chunks.append(para.text.strip())
+        if sum(len(c) for c in chunks) >= max_chars:
+            break
+    return "\n".join(chunks)
+
+
+def _read_pptx(path: str, max_chars: int) -> str:
+    from pptx import Presentation
+
+    prs = Presentation(path)
+    chunks = []
+    for slide in prs.slides:
+        for shape in slide.shapes:
+            text = getattr(shape, "text", None)
+            if text and text.strip():
+                chunks.append(text.strip())
+            if sum(len(c) for c in chunks) >= max_chars:
+                break
+        if sum(len(c) for c in chunks) >= max_chars:
+            break
+    return "\n".join(chunks)
+
+
+def extract_text(path: str, max_chars: int = 500) -> str:
+    """统一入口：根据后缀解析文本摘要。任何异常都降级为空字符串。"""
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        if ext in PDF_EXTS:
+            text = _read_pdf(path, max_chars)
+        elif ext in DOCX_EXTS:
+            text = _read_docx(path, max_chars)
+        elif ext in PPTX_EXTS:
+            text = _read_pptx(path, max_chars)
+        elif ext in TEXT_EXTS:
+            text = _read_text_plain(path, max_chars)
+        else:
+            return ""
+    except Exception:
+        # 文件损坏 / 加密 / 无权限 -> 空摘要，仅依据文件名分析
+        return ""
+
+    text = " ".join((text or "").split())
+    return text[:max_chars]
+
+
+def _is_hidden(path: str, name: str) -> bool:
+    if name.startswith("."):
+        return True
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            attrs = ctypes.windll.kernel32.GetFileAttributesW(str(path))
+            if attrs != -1 and (attrs & 0x2):  # FILE_ATTRIBUTE_HIDDEN
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _human_size(num: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if num < 1024.0:
+            return f"{num:.0f} {unit}" if unit == "B" else f"{num:.1f} {unit}"
+        num /= 1024.0
+    return f"{num:.1f} TB"
+
+
+def scan_folder(folder: str, ignore_exts=None, recursive: bool = False) -> dict:
+    """扫描目录，返回文件元数据与摘要列表。
+
+    返回：
+      {
+        "ok": True,
+        "folder": 目录绝对路径,
+        "files": [ {file_id, name, path, ext, size, size_text, mtime, summary} ],
+        "skipped": {"hidden": n, "ignored": n, "too_large": n, "dirs": n}
+      }
+    """
+    ignore_exts = ignore_exts or []
+    ignore_set = {e.strip().lower() for e in ignore_exts if e and e.strip()}
+    folder = os.path.abspath(folder)
+
+    if not os.path.isdir(folder):
+        return {"ok": False, "error": "目录不存在或不是文件夹", "folder": folder, "files": [], "skipped": {}}
+
+    files = []
+    skipped = {"hidden": 0, "ignored": 0, "too_large": 0, "dirs": 0}
+
+    def handle_dir(current):
+        try:
+            entries = list(os.scandir(current))
+        except (PermissionError, OSError):
+            return
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    skipped["dirs"] += 1
+                    if recursive:
+                        handle_dir(entry.path)
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                name = entry.name
+                if _is_hidden(entry.path, name):
+                    skipped["hidden"] += 1
+                    continue
+                ext = os.path.splitext(name)[1].lower()
+                if ext in ignore_set:
+                    skipped["ignored"] += 1
+                    continue
+                st = entry.stat()
+                if st.st_size > MAX_FILE_SIZE_MB * 1024 * 1024:
+                    skipped["too_large"] += 1
+                    continue
+                files.append({
+                    "file_id": file_id_for(entry.path),
+                    "name": name,
+                    "path": entry.path,
+                    "ext": ext,
+                    "size": st.st_size,
+                    "size_text": _human_size(st.st_size),
+                    "mtime": datetime.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
+                    "summary": extract_text(entry.path, 500),
+                })
+            except (PermissionError, OSError):
+                skipped["hidden"] += 1
+                continue
+
+    handle_dir(folder)
+    files.sort(key=lambda x: x["name"].lower())
+    return {"ok": True, "folder": folder, "files": files, "skipped": skipped}
+
+
+def list_subfolders(folder: str) -> list:
+    """列出目录下已存在的子文件夹名称（提供给 AI 作为分类参考）。"""
+    result = []
+    try:
+        for entry in os.scandir(folder):
+            if entry.is_dir(follow_symlinks=False) and not entry.name.startswith("."):
+                result.append(entry.name)
+    except (PermissionError, OSError):
+        pass
+    return sorted(result)

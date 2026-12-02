@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 打包产物
+build/
+dist/
+*.spec.bak
+
+# 运行时数据（数据库与日志不入库）
+data/
+*.db
+*.log
+
+# 系统
+.DS_Store
+Thumbs.db

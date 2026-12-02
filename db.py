@@ -1,0 +1,343 @@
+# -*- coding: utf-8 -*-
+"""SQLite 数据访问层。
+
+共 5 张表：
+  folders          管理目录
+  archive_batches  归档批次
+  file_operations  文件操作与回滚明细
+  custom_rules     用户自定义归档规则
+  app_settings     系统配置（键值对）
+
+所有模块都通过本文件真实读写数据库，不使用任何硬编码假数据。
+每次操作使用独立连接（pywebview 的 js_api 运行在多线程环境，避免跨线程复用连接）。
+"""
+import sqlite3
+import datetime
+import threading
+from contextlib import contextmanager
+
+from paths import DB_PATH, ensure_dirs
+
+_lock = threading.RLock()
+
+DEFAULT_SETTINGS = {
+    "api_base_url": "https://api.openai.com/v1",
+    "api_key": "",
+    "model_name": "gpt-4o-mini",
+    "ignore_exts": ".tmp,.lnk,.ini,.sys,.db,.log,.bak",
+    "recursive": "0",
+    "last_folder": "",
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS folders (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    path            TEXT UNIQUE NOT NULL,
+    alias           TEXT DEFAULT '',
+    last_scanned_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS archive_batches (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    folder_id     INTEGER,
+    created_at    TEXT,
+    total_files   INTEGER DEFAULT 0,
+    success_count INTEGER DEFAULT 0,
+    status        TEXT DEFAULT 'applied',
+    FOREIGN KEY (folder_id) REFERENCES folders(id)
+);
+
+CREATE TABLE IF NOT EXISTS file_operations (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id        INTEGER,
+    original_path   TEXT,
+    new_path        TEXT,
+    ai_category     TEXT,
+    ai_reason       TEXT,
+    is_duplicate    INTEGER DEFAULT 0,
+    duplicate_group TEXT DEFAULT '',
+    op_status       TEXT DEFAULT 'moved',
+    error_msg       TEXT DEFAULT '',
+    FOREIGN KEY (batch_id) REFERENCES archive_batches(id)
+);
+
+CREATE TABLE IF NOT EXISTS custom_rules (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    pattern       TEXT NOT NULL,
+    match_type    TEXT DEFAULT 'keyword',
+    target_folder TEXT NOT NULL,
+    enabled       INTEGER DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_ops_batch ON file_operations(batch_id);
+CREATE INDEX IF NOT EXISTS idx_batches_folder ON archive_batches(folder_id);
+"""
+
+
+def now_str() -> str:
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+@contextmanager
+def get_conn():
+    """获取一个自动提交/回滚的数据库连接。"""
+    ensure_dirs()
+    conn = sqlite3.connect(DB_PATH, timeout=20)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db() -> None:
+    """初始化数据库结构与默认配置（幂等，可重复调用）。"""
+    with _lock, get_conn() as conn:
+        conn.executescript(SCHEMA)
+        for key, value in DEFAULT_SETTINGS.items():
+            conn.execute(
+                "INSERT OR IGNORE INTO app_settings(key, value) VALUES(?, ?)",
+                (key, value),
+            )
+
+
+def _row_to_dict(row) -> dict:
+    return dict(row) if row is not None else None
+
+
+# --------------------------------------------------------------------------
+# folders 管理目录
+# --------------------------------------------------------------------------
+def upsert_folder(path: str, alias: str = "") -> dict:
+    """新增或更新目录记录，并刷新扫描时间。"""
+    ts = now_str()
+    with _lock, get_conn() as conn:
+        row = conn.execute("SELECT * FROM folders WHERE path = ?", (path,)).fetchone()
+        if row:
+            conn.execute(
+                "UPDATE folders SET last_scanned_at = ?, alias = COALESCE(NULLIF(?, ''), alias) WHERE id = ?",
+                (ts, alias, row["id"]),
+            )
+            fid = row["id"]
+        else:
+            cur = conn.execute(
+                "INSERT INTO folders(path, alias, last_scanned_at) VALUES(?, ?, ?)",
+                (path, alias or path, ts),
+            )
+            fid = cur.lastrowid
+        row = conn.execute("SELECT * FROM folders WHERE id = ?", (fid,)).fetchone()
+        return _row_to_dict(row)
+
+
+def list_folders() -> list:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM folders ORDER BY id DESC").fetchall()
+        return [_row_to_dict(r) for r in rows]
+
+
+# --------------------------------------------------------------------------
+# app_settings 配置
+# --------------------------------------------------------------------------
+def get_settings() -> dict:
+    out = dict(DEFAULT_SETTINGS)
+    with get_conn() as conn:
+        for row in conn.execute("SELECT key, value FROM app_settings"):
+            out[row["key"]] = row["value"]
+    return out
+
+
+def save_settings(data: dict) -> dict:
+    with _lock, get_conn() as conn:
+        for key, value in data.items():
+            conn.execute(
+                "INSERT INTO app_settings(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, "" if value is None else str(value)),
+            )
+    return get_settings()
+
+
+# --------------------------------------------------------------------------
+# custom_rules 自定义规则
+# --------------------------------------------------------------------------
+def list_rules() -> list:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM custom_rules ORDER BY id DESC").fetchall()
+        return [_row_to_dict(r) for r in rows]
+
+
+def add_rule(pattern: str, match_type: str, target_folder: str, enabled: int = 1) -> dict:
+    with _lock, get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO custom_rules(pattern, match_type, target_folder, enabled) VALUES(?, ?, ?, ?)",
+            (pattern, match_type, target_folder, enabled),
+        )
+        row = conn.execute("SELECT * FROM custom_rules WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return _row_to_dict(row)
+
+
+def set_rule_enabled(rule_id: int, enabled: int) -> None:
+    with _lock, get_conn() as conn:
+        conn.execute("UPDATE custom_rules SET enabled = ? WHERE id = ?", (1 if enabled else 0, rule_id))
+
+
+def delete_rule(rule_id: int) -> None:
+    with _lock, get_conn() as conn:
+        conn.execute("DELETE FROM custom_rules WHERE id = ?", (rule_id,))
+
+
+# --------------------------------------------------------------------------
+# archive_batches 批次
+# --------------------------------------------------------------------------
+def create_batch(folder_id: int, total_files: int) -> int:
+    with _lock, get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO archive_batches(folder_id, created_at, total_files, success_count, status) "
+            "VALUES(?, ?, ?, 0, 'applied')",
+            (folder_id, now_str(), total_files),
+        )
+        return cur.lastrowid
+
+
+def finish_batch(batch_id: int, success_count: int, status: str = "applied") -> None:
+    with _lock, get_conn() as conn:
+        conn.execute(
+            "UPDATE archive_batches SET success_count = ?, status = ? WHERE id = ?",
+            (success_count, status, batch_id),
+        )
+
+
+def list_batches() -> list:
+    sql = """
+        SELECT b.*, f.path AS folder_path, f.alias AS folder_alias,
+               (SELECT COUNT(*) FROM file_operations o WHERE o.batch_id = b.id) AS op_count,
+               (SELECT COUNT(*) FROM file_operations o WHERE o.batch_id = b.id AND o.op_status = 'moved') AS moved_count
+        FROM archive_batches b
+        LEFT JOIN folders f ON b.folder_id = f.id
+        ORDER BY b.id DESC
+    """
+    with get_conn() as conn:
+        return [_row_to_dict(r) for r in conn.execute(sql).fetchall()]
+
+
+def get_batch(batch_id: int) -> dict:
+    sql = """
+        SELECT b.*, f.path AS folder_path, f.alias AS folder_alias
+        FROM archive_batches b LEFT JOIN folders f ON b.folder_id = f.id
+        WHERE b.id = ?
+    """
+    with get_conn() as conn:
+        return _row_to_dict(conn.execute(sql, (batch_id,)).fetchone())
+
+
+def delete_batch(batch_id: int) -> None:
+    """删除历史记录（仅删除数据库记录，不改动磁盘上已归档的文件）。"""
+    with _lock, get_conn() as conn:
+        conn.execute("DELETE FROM file_operations WHERE batch_id = ?", (batch_id,))
+        conn.execute("DELETE FROM archive_batches WHERE id = ?", (batch_id,))
+
+
+# --------------------------------------------------------------------------
+# file_operations 文件操作明细
+# --------------------------------------------------------------------------
+def add_operation(batch_id, original_path, new_path, ai_category, ai_reason,
+                  is_duplicate=0, duplicate_group="", op_status="moved", error_msg="") -> int:
+    with _lock, get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO file_operations(batch_id, original_path, new_path, ai_category, ai_reason, "
+            "is_duplicate, duplicate_group, op_status, error_msg) VALUES(?,?,?,?,?,?,?,?,?)",
+            (batch_id, original_path, new_path, ai_category, ai_reason,
+             1 if is_duplicate else 0, duplicate_group or "", op_status, error_msg or ""),
+        )
+        return cur.lastrowid
+
+
+def list_operations(batch_id: int) -> list:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM file_operations WHERE batch_id = ? ORDER BY id ASC", (batch_id,)
+        ).fetchall()
+        return [_row_to_dict(r) for r in rows]
+
+
+def update_operation_status(op_id: int, op_status: str, error_msg: str = "") -> None:
+    with _lock, get_conn() as conn:
+        conn.execute(
+            "UPDATE file_operations SET op_status = ?, error_msg = ? WHERE id = ?",
+            (op_status, error_msg, op_id),
+        )
+
+
+def search_operations(keyword: str) -> list:
+    """按文件名 / 分类 / 路径检索已归档的文件。"""
+    kw = f"%{keyword}%"
+    sql = """
+        SELECT o.*, b.created_at, b.status AS batch_status, f.path AS folder_path
+        FROM file_operations o
+        JOIN archive_batches b ON o.batch_id = b.id
+        LEFT JOIN folders f ON b.folder_id = f.id
+        WHERE o.op_status = 'moved'
+          AND (o.original_path LIKE ? OR o.new_path LIKE ? OR o.ai_category LIKE ?)
+        ORDER BY b.id DESC, o.id ASC
+        LIMIT 300
+    """
+    with get_conn() as conn:
+        return [_row_to_dict(r) for r in conn.execute(sql, (kw, kw, kw)).fetchall()]
+
+
+# --------------------------------------------------------------------------
+# 统计看板
+# --------------------------------------------------------------------------
+def stats() -> dict:
+    with get_conn() as conn:
+        total_moved = conn.execute(
+            "SELECT COUNT(*) AS c FROM file_operations WHERE op_status = 'moved'"
+        ).fetchone()["c"]
+        duplicate_count = conn.execute(
+            "SELECT COUNT(*) AS c FROM file_operations WHERE op_status = 'moved' AND is_duplicate = 1"
+        ).fetchone()["c"]
+        batch_total = conn.execute("SELECT COUNT(*) AS c FROM archive_batches").fetchone()["c"]
+        batch_applied = conn.execute(
+            "SELECT COUNT(*) AS c FROM archive_batches WHERE status = 'applied'"
+        ).fetchone()["c"]
+        folder_count = conn.execute("SELECT COUNT(*) AS c FROM folders").fetchone()["c"]
+
+        cats = conn.execute(
+            "SELECT COALESCE(NULLIF(ai_category, ''), '未分类') AS category, COUNT(*) AS c "
+            "FROM file_operations WHERE op_status = 'moved' "
+            "GROUP BY category ORDER BY c DESC LIMIT 12"
+        ).fetchall()
+        categories = [{"category": r["category"], "count": r["c"]} for r in cats]
+
+        # 最近 7 天成功归档趋势
+        trend = []
+        today = datetime.date.today()
+        rows = conn.execute(
+            "SELECT substr(b.created_at, 1, 10) AS d, SUM(b.success_count) AS c "
+            "FROM archive_batches b WHERE b.created_at >= ? GROUP BY d",
+            ((today - datetime.timedelta(days=6)).strftime("%Y-%m-%d"),),
+        ).fetchall()
+        by_day = {r["d"]: (r["c"] or 0) for r in rows}
+        for i in range(6, -1, -1):
+            day = (today - datetime.timedelta(days=i)).strftime("%Y-%m-%d")
+            trend.append({"date": day, "count": int(by_day.get(day, 0))})
+
+    return {
+        "total_files": total_moved,
+        "duplicate_files": duplicate_count,
+        "batch_total": batch_total,
+        "batch_applied": batch_applied,
+        "folder_count": folder_count,
+        "categories": categories,
+        "trend": trend,
+    }

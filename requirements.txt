@@ -1,0 +1,9 @@
+webview>=4.4
+pypdf>=3.17
+python-docx>=1.1
+python-pptx>=0.6.23
+requests>=2.31
+reportlab>=4.0
+Pillow>=10.0
+# 打包工具固定 5.13.2：已验证在 Python 3.10 下可稳定打包
+pyinstaller==5.13.2
