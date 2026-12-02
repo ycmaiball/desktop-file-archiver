@@ -90,6 +90,7 @@ def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
         return {"ok": False, "error": "目标目录不存在"}
 
     items = [it for it in items if it.get("path")]
+    auto_rename = str(db.get_settings().get("auto_rename", "1")) == "1"
     batch_id = db.create_batch(folder_id, len(items))
     results = []
     moved = failed = 0
@@ -121,7 +122,11 @@ def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
         try:
             os.makedirs(dest_dir, exist_ok=True)
             new_name = safe_filename(it.get("new_filename") or os.path.basename(orig), os.path.basename(orig))
-            dest = ensure_unique_path(os.path.join(dest_dir, new_name))
+            dest = os.path.join(dest_dir, new_name)
+            if os.path.exists(dest):
+                if not auto_rename:
+                    raise FileExistsError("目标位置已存在同名文件（已关闭自动追加序号）")
+                dest = ensure_unique_path(dest)
             shutil.move(orig, dest)
 
             db.add_operation(batch_id, orig, dest, rel, it.get("ai_reason", ""),

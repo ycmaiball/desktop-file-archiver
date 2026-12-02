@@ -18,6 +18,7 @@ SYSTEM_PROMPT = """你是一个严谨的桌面文件归档助手。请根据每�
 4. 若多个文件内容或名称高度相似（同一份文档的多版本），将它们标记 is_duplicate=true，并给出相同的 duplicate_group（可用规范化的主题名）。
 5. 若无法判断（例如纯图片、加密 / 损坏文件没有摘要），target_folder 必须设为 "待人工确认"，不得编造内容。
 6. reason 为不超过 25 个字的中文分类理由。
+7. 同一批待归档文件请尽量归纳合并到 3~5 个语义清晰的一级目录中，避免为单个文件创建孤立的冷门目录，提高目录整洁度。
 
 你必须严格输出纯 JSON（不要包含 Markdown 代码块、不要任何解释文字），格式如下：
 {"items": [{"file_id": "文件ID", "target_folder": "目标目录", "new_filename": "新的文件名.扩展名", "is_duplicate": false, "duplicate_group": "", "reason": "分类理由"}]}

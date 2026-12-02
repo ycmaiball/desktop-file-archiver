@@ -55,8 +55,8 @@
 
       <div class="sidebar-foot">
         <div class="ai-status" id="aiStatus"><span class="dot"></span><span class="txt">检测中…</span></div>
-        <div class="offline-tip">本地离线运行 · 数据存储在 SQLite</div>
-        <div class="version">v1.0.1</div>
+        <div class="offline-tip" id="offlineTip">数据本地存储 · SQLite</div>
+        <div class="version">v1.0.2</div>
       </div>
     </aside>
 
@@ -66,11 +66,6 @@
         <div class="topbar-title">
           <h1 id="pageTitle">智能归档</h1>
           <p id="pageSub">扫描文件夹，AI 帮你把文件归置得井井有条</p>
-        </div>
-        <div class="topbar-actions">
-          <button class="btn ghost sm" id="btnTopSample">
-            <svg><use href="#i-spark"></use></svg>生成示例文件
-          </button>
         </div>
       </header>
 
@@ -103,6 +98,10 @@
             <button class="btn outline lg" id="btnSampleStart">
               <svg><use href="#i-spark"></use></svg>生成示例杂乱文件夹体验
             </button>
+          </div>
+          <div class="recent-dirs hidden" id="recentDirs">
+            <span class="recent-title">最近管理过的目录</span>
+            <div class="recent-list" id="recentList"></div>
           </div>
         </div>
 
@@ -224,7 +223,7 @@
         </div>
 
         <div class="card">
-          <div class="card-head"><h3>已归档文件检索</h3><span class="muted">支持按文件名 / 分类搜索</span></div>
+          <div class="card-head"><h3>已归档文件检索</h3><span class="muted">默认展示最近 8 条 · 输入关键词实时过滤</span></div>
           <div class="search-bar">
             <svg><use href="#i-search"></use></svg>
             <input type="text" id="searchInput" placeholder="输入文件名或分类关键字，例如：实验报告 / 文档资料" />
@@ -292,6 +291,20 @@
               <input type="text" id="setIgnoreExts" placeholder=".tmp,.lnk,.ini" />
               <small class="hint">这些后缀的文件在扫描时会被直接跳过，避免把系统临时文件纳入整理。</small>
             </div>
+            <div class="switch-row">
+              <div>
+                <div class="switch-name">扫描时自动跳过空文件（0 字节）</div>
+                <div class="switch-desc">避免把空占位文件纳入归档结果</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="chkSkipEmpty" /><span></span></label>
+            </div>
+            <div class="switch-row">
+              <div>
+                <div class="switch-name">重名文件自动追加序号</div>
+                <div class="switch-desc">关闭后，目标位置已存在同名文件时该文件将跳过并提示</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="chkAutoRename" /><span></span></label>
+            </div>
             <div class="field-actions"><button class="btn primary" id="btnSaveGeneral"><svg><use href="#i-check"></use></svg>保存</button></div>
           </div>
 
@@ -301,7 +314,10 @@
             <div class="field-actions">
               <button class="btn primary" id="btnGenSample"><svg><use href="#i-spark"></use></svg>一键生成示例杂乱文件夹</button>
             </div>
-            <div class="hint" id="dataDirHint"></div>
+            <div class="data-dir-row">
+              <div class="hint data-path" id="dataDirHint"></div>
+              <button class="btn ghost sm" id="btnOpenDataDir"><svg><use href="#i-open"></use></svg>打开目录</button>
+            </div>
           </div>
         </div>
       </section>

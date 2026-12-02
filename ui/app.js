@@ -12,6 +12,7 @@ const state = {
   settings: {},
   rules: [],
   stats: null,
+  folders: [],
   files: [],
   folder: '',
   folderId: null,
@@ -105,13 +106,22 @@ let booted = false;
 let booting = false;
 let eventsBound = false;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function debounce(fn, wait) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), wait);
+  };
+}
 
 function applyBootstrap(res) {
   state.settings = res.settings || {};
   state.rules = res.rules || [];
   state.stats = res.stats || null;
+  state.folders = res.folders || [];
   renderAiStatus();
   renderSettings();
+  renderRecentDirs();
   if (res.data_dir) $('#dataDirHint').textContent = '数据库位置：' + res.data_dir;
 }
 
@@ -160,8 +170,14 @@ function bindEvents() {
   $('#btnPickStart').addEventListener('click', pickFolder);
   $('#btnPickOther').addEventListener('click', pickFolder);
   $('#btnSampleStart').addEventListener('click', genSample);
-  $('#btnTopSample').addEventListener('click', genSample);
   $('#btnGenSample').addEventListener('click', genSample);
+  $('#btnOpenDataDir').addEventListener('click', openDataDir);
+  $('#recentList').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-path]');
+    if (!chip) return;
+    $('#chkRecursive').checked = false;
+    loadFolder(chip.dataset.path);
+  });
   $('#btnRescan').addEventListener('click', () => state.folder && loadFolder(state.folder));
   $('#btnAnalyze').addEventListener('click', () => runAnalyze());
   $('#btnFallback').addEventListener('click', () => doLocal());
@@ -191,8 +207,10 @@ function bindEvents() {
 
   // 历史页
   $('#btnRefreshHistory').addEventListener('click', loadHistory);
-  $('#btnSearch').addEventListener('click', doSearch);
-  $('#searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
+  $('#btnSearch').addEventListener('click', () => doSearch(false));
+  $('#searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(false); });
+  $('#searchInput').addEventListener('input', debounce(() => doSearch(true), 260));
+  $('#chartCats').addEventListener('click', onCatClick);
   $('#batchTbody').addEventListener('click', onBatchAction);
   $('#searchResults').addEventListener('click', onSearchAction);
 
@@ -203,6 +221,8 @@ function bindEvents() {
   $('#btnSaveAI').addEventListener('click', saveAI);
   $('#btnTest').addEventListener('click', testConnection);
   $('#btnSaveGeneral').addEventListener('click', saveGeneral);
+  $('#chkSkipEmpty').addEventListener('change', saveGeneral);
+  $('#chkAutoRename').addEventListener('change', saveGeneral);
   $('#btnToggleKey').addEventListener('click', () => {
     const input = $('#setApiKey');
     input.type = input.type === 'password' ? 'text' : 'password';
@@ -482,11 +502,20 @@ async function loadHistory() {
     const [b, s] = await Promise.all([call('list_batches'), call('get_stats')]);
     if (b && b.ok) { state.batches = b.batches || []; renderBatches(); }
     if (s && s.ok) { state.stats = s.stats; renderStats(); renderCharts(); }
+    await loadRecentFiles();
   } catch (e) {
     toast('加载历史失败：' + e.message, 'error');
   } finally {
     hideLoading();
   }
+}
+
+async function loadRecentFiles() {
+  if ($('#searchInput').value.trim()) return;
+  try {
+    const res = await call('search', '', 8);
+    if (res && res.ok && !$('#searchInput').value.trim()) renderSearch(res.results || [], '');
+  } catch (e) { /* 静默失败，不打断历史页加载 */ }
 }
 
 function renderStats() {
@@ -506,7 +535,7 @@ function renderCharts() {
   } else {
     const max = Math.max(...cats.map((c) => c.count), 1);
     catBox.innerHTML = cats.map((c) => `
-      <div class="cat-row">
+      <div class="cat-row clickable" data-cat="${esc(c.category)}" title="点击查看「${esc(c.category)}」下的文件">
         <div class="cat-label" title="${esc(c.category)}">${esc(c.category)}</div>
         <div class="cat-track"><div class="cat-fill" style="width:${Math.max(6, (c.count / max) * 100)}%"></div></div>
         <div class="cat-value">${c.count}</div>
@@ -644,17 +673,19 @@ async function doDeleteBatch(id) {
   }
 }
 
-async function doSearch() {
+let searchSeq = 0;
+async function doSearch(silent) {
   const kw = $('#searchInput').value.trim();
-  if (!kw) { toast('请输入搜索关键词', 'warn'); return; }
-  showLoading('搜索中…');
+  const seq = ++searchSeq;
+  if (!silent) showLoading(kw ? '搜索中…' : '加载最近归档…');
   try {
-    const res = await call('search', kw);
+    const res = await call('search', kw, 8);
+    if (seq !== searchSeq) return; // 丢弃过期的并发响应
     if (res && res.ok) renderSearch(res.results || [], kw);
   } catch (e) {
-    toast('搜索失败：' + e.message, 'error');
+    if (!silent) toast('搜索失败：' + e.message, 'error');
   } finally {
-    hideLoading();
+    if (!silent) hideLoading();
   }
 }
 
@@ -664,20 +695,28 @@ function renderSearch(results, kw) {
   if (!results.length) {
     box.innerHTML = '';
     empty.classList.remove('hidden');
+    const h3 = empty.querySelector('h3');
+    const p = empty.querySelector('p');
+    if (h3) h3.textContent = kw ? '未找到匹配文件，请尝试其他关键词' : '还没有归档记录';
+    if (p) p.textContent = kw ? '换一个更简短的关键词，或先确认文件已被归档。' : '完成一次归档后，最近归档的文件会显示在这里。';
     return;
   }
   empty.classList.add('hidden');
-  box.innerHTML = results.map((r) => `
+  box.innerHTML = results.map((r) => {
+    const dir = r.folder_path || (r.original_path ? r.original_path.replace(/[\\/][^\\/]*$/, '') : '');
+    return `
     <div class="result-row">
       <div class="result-icon"><svg><use href="#i-folder"></use></svg></div>
       <div class="result-main">
         <div class="result-name" title="${esc(r.new_path)}">${esc(baseName(r.new_path) || baseName(r.original_path))}</div>
         <div class="result-sub" title="${esc(r.new_path)}">${esc(r.new_path)}</div>
+        <div class="result-dir" title="${esc(dir)}">原目录：${esc(dir || '—')}</div>
       </div>
       <span class="result-cat">${esc(r.ai_category || '未分类')}</span>
-      <button class="mini-btn" data-act="open" data-path="${esc(r.new_path)}">打开</button>
-      <button class="mini-btn" data-act="reveal" data-path="${esc(r.new_path)}">定位</button>
-    </div>`).join('');
+      <button class="mini-btn" data-act="open" data-path="${esc(r.new_path)}">打开文件</button>
+      <button class="mini-btn" data-act="reveal" data-path="${esc(r.new_path)}">定位目录</button>
+    </div>`;
+  }).join('');
 }
 
 async function onSearchAction(e) {
@@ -694,6 +733,41 @@ async function onSearchAction(e) {
   }
 }
 
+/* 点击分类条形图 → 回填检索框并定位结果 */
+function onCatClick(e) {
+  const row = e.target.closest('.cat-row[data-cat]');
+  if (!row) return;
+  $('#searchInput').value = row.dataset.cat || '';
+  doSearch(true);
+  const box = $('#searchResults');
+  if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+/* 打开数据目录（设置页） */
+async function openDataDir() {
+  try {
+    const res = await call('open_data_dir');
+    if (res && !res.ok) toast(res.error || '打开目录失败', 'error');
+  } catch (e) {
+    toast('打开目录失败：' + e.message, 'error');
+  }
+}
+
+/* 首页最近 3 个目录快捷入口 */
+function renderRecentDirs() {
+  const box = $('#recentDirs');
+  const list = $('#recentList');
+  if (!box || !list) return;
+  const folders = (state.folders || []).filter((f) => f && f.path).slice(0, 3);
+  if (!folders.length) { box.classList.add('hidden'); return; }
+  list.innerHTML = folders.map((f) => `
+    <button class="recent-chip" data-path="${esc(f.path)}" title="${esc(f.path)}">
+      <svg><use href="#i-clock"></use></svg>
+      <span>${esc(f.alias || baseName(f.path) || f.path)}</span>
+    </button>`).join('');
+  box.classList.remove('hidden');
+}
+
 /* ===================================================================
    规则与设置
    =================================================================== */
@@ -702,6 +776,8 @@ function renderSettings() {
   $('#setApiKey').value = state.settings.api_key || '';
   $('#setModel').value = state.settings.model_name || '';
   $('#setIgnoreExts').value = state.settings.ignore_exts || '';
+  $('#chkSkipEmpty').checked = String(state.settings.skip_empty || '0') === '1';
+  $('#chkAutoRename').checked = String(state.settings.auto_rename || '1') === '1';
   renderRules();
 }
 
@@ -831,9 +907,16 @@ async function testConnection() {
 async function saveGeneral() {
   showLoading('保存中…');
   try {
-    const res = await call('save_settings', { ignore_exts: $('#setIgnoreExts').value.trim() });
-    if (res && res.ok) { state.settings = res.settings; toast('忽略设置已保存', 'success'); }
-    else toast((res && res.error) || '保存失败', 'error');
+    const res = await call('save_settings', {
+      ignore_exts: $('#setIgnoreExts').value.trim(),
+      skip_empty: $('#chkSkipEmpty').checked ? '1' : '0',
+      auto_rename: $('#chkAutoRename').checked ? '1' : '0',
+    });
+    if (res && res.ok) {
+      state.settings = res.settings;
+      renderAiStatus();
+      toast('扫描设置已保存', 'success');
+    } else toast((res && res.error) || '保存失败', 'error');
   } catch (e) {
     toast('保存失败：' + e.message, 'error');
   } finally {
@@ -842,12 +925,15 @@ async function saveGeneral() {
 }
 
 function renderAiStatus() {
-  const s = state.settings;
+  const s = state.settings || {};
   const el = $('#aiStatus');
-  const ok = s.api_base_url && (s.api_key || isLocalUrl(s.api_base_url));
+  const local = !!s.api_base_url && isLocalUrl(s.api_base_url);
+  const ok = s.api_base_url && (s.api_key || local);
   el.classList.toggle('ok', !!ok);
   el.classList.toggle('warn', !ok);
-  el.querySelector('.txt').textContent = ok ? 'AI 已配置' : '未配置 AI（可用本地规则）';
+  el.querySelector('.txt').textContent = local
+    ? '本地模型已配置'
+    : (ok ? 'AI 已配置' : '未配置 AI（可用本地规则）');
 }
 
 /* ===================================================================

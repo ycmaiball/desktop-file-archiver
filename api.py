@@ -119,7 +119,12 @@ class Api:
             return {"ok": False, "error": "请选择一个有效的文件夹"}
         settings = db.get_settings()
         ignore_exts = [e for e in (settings.get("ignore_exts") or "").split(",") if e.strip()]
-        result = scanner.scan_folder(folder, ignore_exts=ignore_exts, recursive=bool(recursive))
+        result = scanner.scan_folder(
+            folder,
+            ignore_exts=ignore_exts,
+            recursive=bool(recursive),
+            skip_empty=str(settings.get("skip_empty", "0")) == "1",
+        )
         if not result.get("ok"):
             return result
         folder_row = db.upsert_folder(result["folder"], os.path.basename(result["folder"]))
@@ -172,11 +177,12 @@ class Api:
         return {"ok": True}
 
     @api_method
-    def search(self, keyword):
+    def search(self, keyword, limit=None):
         keyword = (keyword or "").strip()
-        if not keyword:
-            return {"ok": True, "results": []}
-        return {"ok": True, "results": db.search_operations(keyword)}
+        if keyword:
+            return {"ok": True, "results": db.search_operations(keyword, 300), "keyword": keyword}
+        # 关键词为空：返回最近归档的文件明细（默认 8 条）
+        return {"ok": True, "results": db.search_operations("", int(limit or 8)), "keyword": ""}
 
     @api_method
     def get_stats(self):
@@ -208,6 +214,19 @@ class Api:
             else:
                 subprocess.Popen(["open", "-R", path])
             return {"ok": True}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    @api_method
+    def open_data_dir(self):
+        """用系统文件管理器打开数据目录。"""
+        os.makedirs(DATA_DIR, exist_ok=True)
+        try:
+            if os.name == "nt":
+                os.startfile(DATA_DIR)
+            else:
+                subprocess.Popen(["open", DATA_DIR])
+            return {"ok": True, "path": DATA_DIR}
         except Exception as e:
             return {"ok": False, "error": str(e)}
 

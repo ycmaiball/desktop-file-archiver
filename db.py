@@ -27,6 +27,8 @@ DEFAULT_SETTINGS = {
     "ignore_exts": ".tmp,.lnk,.ini,.sys,.db,.log,.bak",
     "recursive": "0",
     "last_folder": "",
+    "skip_empty": "0",
+    "auto_rename": "1",
 }
 
 SCHEMA = """
@@ -278,21 +280,34 @@ def update_operation_status(op_id: int, op_status: str, error_msg: str = "") -> 
         )
 
 
-def search_operations(keyword: str) -> list:
-    """按文件名 / 分类 / 路径检索已归档的文件。"""
+def search_operations(keyword: str, limit: int = 300) -> list:
+    """按文件名 / 分类 / 路径检索已归档的文件；keyword 为空时返回最近归档的文件。"""
     kw = f"%{keyword}%"
-    sql = """
-        SELECT o.*, b.created_at, b.status AS batch_status, f.path AS folder_path
-        FROM file_operations o
-        JOIN archive_batches b ON o.batch_id = b.id
-        LEFT JOIN folders f ON b.folder_id = f.id
-        WHERE o.op_status = 'moved'
-          AND (o.original_path LIKE ? OR o.new_path LIKE ? OR o.ai_category LIKE ?)
-        ORDER BY b.id DESC, o.id ASC
-        LIMIT 300
-    """
+    if keyword:
+        sql = """
+            SELECT o.*, b.created_at, b.status AS batch_status, f.path AS folder_path
+            FROM file_operations o
+            JOIN archive_batches b ON o.batch_id = b.id
+            LEFT JOIN folders f ON b.folder_id = f.id
+            WHERE o.op_status = 'moved'
+              AND (o.original_path LIKE ? OR o.new_path LIKE ? OR o.ai_category LIKE ?)
+            ORDER BY b.id DESC, o.id ASC
+            LIMIT ?
+        """
+        params = (kw, kw, kw, int(limit))
+    else:
+        sql = """
+            SELECT o.*, b.created_at, b.status AS batch_status, f.path AS folder_path
+            FROM file_operations o
+            JOIN archive_batches b ON o.batch_id = b.id
+            LEFT JOIN folders f ON b.folder_id = f.id
+            WHERE o.op_status = 'moved'
+            ORDER BY b.id DESC, o.id DESC
+            LIMIT ?
+        """
+        params = (int(limit),)
     with get_conn() as conn:
-        return [_row_to_dict(r) for r in conn.execute(sql, (kw, kw, kw)).fetchall()]
+        return [_row_to_dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
 # --------------------------------------------------------------------------

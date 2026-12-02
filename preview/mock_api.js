@@ -52,9 +52,15 @@
     api: {
       get_bootstrap: () => p({
         ok: true,
-        settings: { api_base_url: 'https://api.openai.com/v1', api_key: '', model_name: 'gpt-4o-mini', ignore_exts: '.tmp,.lnk,.ini', recursive: '0' },
+        settings: { api_base_url: 'https://api.openai.com/v1', api_key: '', model_name: 'gpt-4o-mini', ignore_exts: '.tmp,.lnk,.ini', recursive: '0', skip_empty: '0', auto_rename: '1' },
         rules: [{ id: 1, pattern: '发票', match_type: 'keyword', target_folder: '发票凭证', enabled: 1 }],
-        stats: STATS, folders: [], data_dir: 'C:\\Users\\ycm\\AppData\\Local\\DesktopFileArchiver\\data',
+        stats: STATS,
+        folders: [
+          { id: 3, path: 'D:\\演示\\杂乱文件夹', alias: '演示资料', last_scanned_at: '2026-12-01 10:22' },
+          { id: 2, path: 'C:\\Users\\ycm\\Downloads', alias: '下载目录', last_scanned_at: '2026-11-29 16:05' },
+          { id: 1, path: 'D:\\课程资料', alias: '课程资料', last_scanned_at: '2026-11-28 09:40' },
+        ],
+        data_dir: 'C:\\Users\\ycm\\AppData\\Local\\DesktopFileArchiver\\data',
       }),
       choose_folder: () => p({ ok: true, path: 'D:\\演示\\杂乱文件夹' }),
       scan: () => p({ ok: true, folder: 'D:\\演示\\杂乱文件夹', folder_id: 1, files: scanFiles, skipped: { hidden: 2, ignored: 1 } }),
@@ -64,6 +70,21 @@
       list_batches: () => p({ ok: true, batches: batches }),
       batch_detail: (id) => p({ ok: true, batch: { id: id, created_at: '2026-12-01 10:22:31' }, operations: items.slice(0, 6).map((it, i) => ({ original_path: scanFiles[i].path, ai_category: it.target_folder, op_status: 'moved' })) }),
       search_operations: (kw) => p({ ok: true, results: scanFiles.slice(0, 4).map((f) => ({ name: f.name, path: f.path, ai_category: '文档资料', new_path: f.path })) }),
+      search: (kw, limit) => {
+        const base = scanFiles.map((f, i) => ({
+          original_path: f.path,
+          new_path: 'D:\\演示\\杂乱文件夹\\' + items[i].target_folder + '\\' + items[i].new_filename,
+          ai_category: items[i].target_folder,
+          folder_path: 'D:\\演示\\杂乱文件夹',
+          is_duplicate: items[i].is_duplicate ? 1 : 0,
+        }));
+        const k = (kw || '').trim();
+        const rows = k
+          ? base.filter((r) => (r.new_path + r.ai_category).toLowerCase().indexOf(k.toLowerCase()) >= 0)
+          : base.slice(0, Number(limit) || 8);
+        return p({ ok: true, results: rows, keyword: k });
+      },
+      open_data_dir: () => p({ ok: true, path: 'C:\\Users\\ycm\\AppData\\Local\\DesktopFileArchiver\\data' }),
       save_settings: () => p({ ok: true }),
       test_connection: () => p({ ok: false, error: '预览模式：未配置真实 API Key' }),
       add_rule: () => p({ ok: true, id: 2 }),

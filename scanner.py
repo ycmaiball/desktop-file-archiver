@@ -136,7 +136,7 @@ def _human_size(num: int) -> str:
     return f"{num:.1f} TB"
 
 
-def scan_folder(folder: str, ignore_exts=None, recursive: bool = False) -> dict:
+def scan_folder(folder: str, ignore_exts=None, recursive: bool = False, skip_empty: bool = False) -> dict:
     """扫描目录，返回文件元数据与摘要列表。
 
     返回：
@@ -144,8 +144,9 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False) -> dict:
         "ok": True,
         "folder": 目录绝对路径,
         "files": [ {file_id, name, path, ext, size, size_text, mtime, summary} ],
-        "skipped": {"hidden": n, "ignored": n, "too_large": n, "dirs": n}
+        "skipped": {"hidden": n, "ignored": n, "too_large": n, "dirs": n, "empty": n}
       }
+    skip_empty=True 时，0 字节的空文件会被计入 skipped["empty"] 并跳过。
     """
     ignore_exts = ignore_exts or []
     ignore_set = {e.strip().lower() for e in ignore_exts if e and e.strip()}
@@ -155,7 +156,7 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False) -> dict:
         return {"ok": False, "error": "目录不存在或不是文件夹", "folder": folder, "files": [], "skipped": {}}
 
     files = []
-    skipped = {"hidden": 0, "ignored": 0, "too_large": 0, "dirs": 0}
+    skipped = {"hidden": 0, "ignored": 0, "too_large": 0, "dirs": 0, "empty": 0}
 
     def handle_dir(current):
         try:
@@ -180,6 +181,9 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False) -> dict:
                     skipped["ignored"] += 1
                     continue
                 st = entry.stat()
+                if skip_empty and st.st_size == 0:
+                    skipped["empty"] += 1
+                    continue
                 if st.st_size > MAX_FILE_SIZE_MB * 1024 * 1024:
                     skipped["too_large"] += 1
                     continue
