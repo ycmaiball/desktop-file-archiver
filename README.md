@@ -15,6 +15,9 @@
 
 > 单文件绿色版，约 26 MB。首次运行会在 exe 同目录生成 `data/` 文件夹保存数据库与日志；卸载直接删除 exe 与该文件夹即可。
 > 若 Windows SmartScreen 提示未知发布者（未做代码签名），点「更多信息 → 仍要运行」。
+>
+> ⚠️ **请把 exe 放在纯英文路径的文件夹**（例如 `C:\Users\<用户名>\Downloads`）。程序界面基于 .NET Framework 的 WebView2 内核，路径含中文时 .NET 程序集加载会失败、导致无法启动。
+> 运行环境：Windows 10 / 11（自带 .NET Framework 4.7.2+ 与 WebView2 运行时）。
 
 ---
 
@@ -32,8 +35,10 @@ desktop-file-archiver/
 ├── paths.py             # 资源目录 / 数据目录 / 数据库路径解析（兼容 PyInstaller）
 ├── requirements.txt     # 依赖清单
 ├── archiver.spec        # PyInstaller 打包配置（单文件 exe）
-├── build.bat            # Windows 一键打包脚本
+├── build_exe.py         # 打包入口：规避 Python 3.10.0 的 dis 模块缺陷
+├── build.bat            # Windows 一键打包脚本（调用 build_exe.py）
 ├── run_dev.bat          # Windows 一键运行脚本
+├── LICENSE              # MIT 开源协议
 ├── smoke_test.py        # 不依赖界面的端到端自检脚本
 ├── ui/
 │   ├── index.html       # 界面结构（左侧导航 + 右侧工作区，全内联 SVG 图标）

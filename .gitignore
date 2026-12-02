@@ -9,6 +9,10 @@ build/
 dist/
 *.spec.bak
 
+# 调试用打包配置（不入库）
+archiver_debug.spec
+archiver_dir.spec
+
 # 运行时数据（数据库与日志不入库）
 data/
 *.db

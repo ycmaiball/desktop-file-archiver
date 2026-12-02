@@ -5,5 +5,8 @@ python-pptx>=0.6.23
 requests>=2.31
 reportlab>=4.0
 Pillow>=10.0
+# pythonnet 3.0.3：pywebview 在 Windows 上通过它调用 WinForms/WebView2，
+# 3.0.x 与 PyInstaller 5.13 打包兼容性最好（已验证）
+pythonnet==3.0.3
 # 打包工具固定 5.13.2：已验证在 Python 3.10 下可稳定打包
 pyinstaller==5.13.2

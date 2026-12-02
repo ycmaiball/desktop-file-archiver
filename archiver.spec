@@ -13,6 +13,9 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 datas = [("ui", "ui")]
 # reportlab 依赖内置字体数据文件
 datas += collect_data_files("reportlab")
+# pythonnet 的 .NET 运行时依赖（Python.Runtime.dll 及 netstandard 等），
+# 缺失会导致打包后 clr 加载失败：Failed to resolve Python.Runtime.Loader.Initialize
+datas += collect_data_files("pythonnet")
 
 hiddenimports = [
     "sqlite3",
