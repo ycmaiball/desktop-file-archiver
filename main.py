@@ -47,6 +47,58 @@ def _thread_excepthook(args):
 threading.excepthook = _thread_excepthook
 
 
+def _probe(window):
+    """仅在 ARCHIVER_PROBE=1 时启用：自检 JS 桥接是否注入成功（用于打包后验证）。"""
+    if os.environ.get("ARCHIVER_PROBE") != "1":
+        return
+    import time
+    # 等待窗口真正就绪（单文件 exe 首次解包较慢），否则 evaluate_js 会抛
+    # WebViewException: Main window failed to start
+    ready = False
+    for _ in range(90):
+        try:
+            window.evaluate_js("1")
+            ready = True
+            break
+        except Exception:
+            time.sleep(1)
+    if not ready:
+        logging.error("PROBE: window never became ready")
+        return
+    time.sleep(1)
+    try:
+        info = window.evaluate_js(
+            "JSON.stringify({has: !!window.pywebview, api: !!(window.pywebview&&window.pywebview.api),"
+            "keys:(window.pywebview&&window.pywebview.api)?Object.keys(window.pywebview.api):[],"
+            "status:(document.querySelector('#aiStatus .txt')||{}).textContent,ready:document.readyState})"
+        )
+        logging.error("PROBE_INFO %s", info)
+    except Exception:
+        logging.exception("PROBE_INFO failed")
+    try:
+        window.evaluate_js(
+            "window.__probe='pending';(async()=>{try{const r=await window.pywebview.api.get_bootstrap();"
+            "window.__probe='BOOT:'+JSON.stringify({ok:r.ok,data_dir:r.data_dir});}"
+            "catch(e){window.__probe='ERR:'+String(e)}})();"
+        )
+        for _ in range(20):
+            time.sleep(0.5)
+            val = window.evaluate_js("window.__probe")
+            if val and val != "pending":
+                logging.error("PROBE_BOOT %s", val)
+                break
+        window.evaluate_js("document.querySelector('.nav-item[data-page=\"history\"]').click();")
+        time.sleep(1.5)
+        hist = window.evaluate_js(
+            "JSON.stringify({title:(document.getElementById('pageTitle')||{}).textContent,"
+            "active:!!document.querySelector('#page-history.active'),"
+            "stats:(document.querySelector('#page-history')||{innerText:''}).innerText.slice(0,160)})"
+        )
+        logging.error("PROBE_HISTORY %s", hist)
+    except Exception:
+        logging.exception("PROBE failed")
+
+
 def main():
     _setup_logging()
     api = Api()
@@ -64,11 +116,11 @@ def main():
 
     # 优先使用 EdgeChromium 内核（现代 CSS/JS 支持最好），不可用时自动回退。
     try:
-        webview.start(debug=False, gui="edgechromium")
+        webview.start(_probe, window, debug=False, gui="edgechromium")
     except Exception:
         logging.exception("edgechromium 启动失败，回退默认内核")
         try:
-            webview.start(debug=False)
+            webview.start(_probe, window, debug=False)
         except Exception:
             logging.exception("默认内核启动失败")
             raise

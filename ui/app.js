@@ -102,22 +102,53 @@ function showPage(name) {
 
 /* ---------------- 初始化 ---------------- */
 let booted = false;
+let booting = false;
+let eventsBound = false;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function applyBootstrap(res) {
+  state.settings = res.settings || {};
+  state.rules = res.rules || [];
+  state.stats = res.stats || null;
+  renderAiStatus();
+  renderSettings();
+  if (res.data_dir) $('#dataDirHint').textContent = '数据库位置：' + res.data_dir;
+}
+
+/* pywebview 注入 window.pywebview 的时机不确定（尤其打包后首帧更慢），
+   因此这里做「等待 + 重试」，避免只尝试一次就把状态锁死在「检测中…」。 */
 async function init() {
-  if (booted) return;
-  booted = true;
-  bindEvents();
+  if (booted || booting) return;
+  booting = true;
+  if (!eventsBound) { bindEvents(); eventsBound = true; }
+  let lastErr = null;
   try {
-    const res = await call('get_bootstrap');
-    if (res && res.ok) {
-      state.settings = res.settings || {};
-      state.rules = res.rules || [];
-      state.stats = res.stats || null;
-      renderAiStatus();
-      renderSettings();
-      if (res.data_dir) $('#dataDirHint').textContent = '数据库位置：' + res.data_dir;
+    for (let i = 0; i < 60; i++) {
+      if (apiReady() && window.pywebview.api.get_bootstrap) {
+        try {
+          const res = await call('get_bootstrap');
+          if (res && res.ok) {
+            applyBootstrap(res);
+            booted = true;
+            return;
+          }
+          lastErr = new Error((res && res.error) || '后端返回异常');
+        } catch (e) {
+          lastErr = e;
+        }
+      } else {
+        lastErr = new Error('等待后端连接…');
+      }
+      await sleep(250);
     }
-  } catch (e) {
-    toast('初始化失败：' + e.message, 'error');
+    const txt = document.querySelector('#aiStatus .txt');
+    if (txt) txt.textContent = '后端连接失败';
+    document.querySelector('#aiStatus').classList.remove('ok');
+    document.querySelector('#aiStatus').classList.add('warn');
+    toast('初始化失败：' + (lastErr ? lastErr.message : '未知错误') +
+      '（请把 data/app.log 发给开发者）', 'error', 8000);
+  } finally {
+    booting = false;
   }
 }
 
@@ -851,6 +882,13 @@ async function genSample() {
 }
 
 /* ---------------- 启动 ---------------- */
-if (apiReady()) init();
-else window.addEventListener('pywebviewready', init);
-document.addEventListener('DOMContentLoaded', () => { if (apiReady()) init(); });
+window.addEventListener('pywebviewready', () => { init(); });
+document.addEventListener('DOMContentLoaded', () => { init(); });
+if (document.readyState !== 'loading') init();
+// 兜底：如果 6 秒后仍未连上后端，主动提醒（正常情况下 init 内部会重试到 15 秒）
+window.addEventListener('load', () => setTimeout(() => {
+  if (!booted) {
+    const txt = document.querySelector('#aiStatus .txt');
+    if (txt && txt.textContent.indexOf('检测') >= 0) txt.textContent = '正在连接后端…';
+  }
+}, 6000));

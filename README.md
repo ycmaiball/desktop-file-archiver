@@ -10,7 +10,7 @@
 ## ⬇️ 直接下载（Windows 用户）
 
 1. 打开本仓库的 [**Releases**](../../releases/latest) 页面；
-2. 下载 `desktop-file-archiver-v1.0.0.exe`（后续版本为 `desktop-file-archiver-*.exe`）；
+2. 下载 `desktop-file-archiver-v1.0.1.exe`（后续版本为 `desktop-file-archiver-*.exe`）；
 3. 双击运行即可，**无需安装 Python 或任何依赖**。
 
 > 单文件绿色版，约 26 MB。首次运行会在 exe 同目录生成 `data/` 文件夹保存数据库与日志；卸载直接删除 exe 与该文件夹即可。
@@ -18,6 +18,8 @@
 >
 > ⚠️ **请把 exe 放在纯英文路径的文件夹**（例如 `C:\Users\<用户名>\Downloads`）。程序界面基于 .NET Framework 的 WebView2 内核，路径含中文时 .NET 程序集加载会失败、导致无法启动。
 > 运行环境：Windows 10 / 11（自带 .NET Framework 4.7.2+ 与 WebView2 运行时）。
+
+> 🐞 **v1.0.0 已知问题（已在 v1.0.1 修复）**：v1.0.0 打包时漏掉了 pywebview 的 JS 桥接文件（`webview/js/*.js`），表现为界面一直显示「检测中…」、所有按钮点击无反应或报「后端尚未就绪」。请下载 **v1.0.1 或更高版本**。
 
 ---
 

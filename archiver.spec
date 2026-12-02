@@ -13,6 +13,14 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 datas = [("ui", "ui")]
 # reportlab 依赖内置字体数据文件
 datas += collect_data_files("reportlab")
+# pywebview 的 JS 桥接脚本（js/api.js、js/lib/*.js）与 WebView2 原生库，
+# 缺失时窗口能显示但 window.pywebview 永远不会注入 —— 界面卡在「检测中…」、按钮点了没反应
+datas += collect_data_files("pywebview")
+# collect_data_files 对 pywebview 只收集到 lib/ 下的 dll，js/ 目录必须显式补上
+import os as _os
+import webview as _webview
+_wv_root = _os.path.dirname(_webview.__file__)
+datas += [(_os.path.join(_wv_root, "js"), "webview/js")]
 # pythonnet 的 .NET 运行时依赖（Python.Runtime.dll 及 netstandard 等），
 # 缺失会导致打包后 clr 加载失败：Failed to resolve Python.Runtime.Loader.Initialize
 datas += collect_data_files("pythonnet")
