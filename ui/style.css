@@ -380,3 +380,40 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
 .data-dir-row .data-path { flex: 1; min-width: 0; word-break: break-all; overflow-wrap: anywhere; }
 .offline-tip.local-model { color: #34d399; }
 .search-loading { font-size: 12px; color: var(--muted); padding: 10px 2px; }
+
+/* ===================================================================
+   第 3 轮迭代：自然语言 Agent 指令 + 多模态视觉识别
+   =================================================================== */
+/* ---------- 自然语言整理指令 ---------- */
+.agent-bar { background: linear-gradient(180deg, #fbfcff, #f3f7ff); border: 1px solid #dfe6f7; border-radius: 14px; padding: 14px 16px 12px; margin-bottom: 14px; }
+.agent-head { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; color: var(--ink-2); }
+.agent-head svg { color: var(--primary-2); }
+.agent-badge { font-size: 10.5px; font-weight: 700; color: var(--primary); background: var(--primary-soft); border-radius: 20px; padding: 2px 8px; }
+.agent-bar textarea { width: 100%; margin-top: 9px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; font-family: inherit; font-size: 13px; color: var(--ink); background: #fff; outline: none; resize: vertical; min-height: 56px; line-height: 1.6; transition: all .15s ease; }
+.agent-bar textarea:focus { border-color: var(--primary-2); box-shadow: 0 0 0 3px rgba(99,102,241,.12); }
+.agent-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 9px; }
+.agent-chip { border: 1px dashed #c7d2fe; background: #fff; color: var(--primary); border-radius: 999px; padding: 5px 11px; font-size: 11.8px; cursor: pointer; font-family: inherit; transition: all .15s ease; }
+.agent-chip:hover { background: var(--primary-soft); border-style: solid; }
+.agent-tip { font-size: 11.3px; color: var(--muted); margin-top: 8px; }
+
+/* ---------- AI 执行计划卡片 ---------- */
+.plan-card { background: #fff; border: 1px solid #dbe3f6; border-left: 4px solid var(--primary-2); border-radius: 12px; padding: 13px 16px; margin-bottom: 12px; box-shadow: var(--shadow-sm); }
+.plan-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.plan-title { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13.5px; color: var(--ink); }
+.plan-title svg { color: var(--primary-2); }
+.plan-count { font-size: 11.5px; font-weight: 700; color: #b45309; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 20px; padding: 3px 10px; }
+.plan-summary { margin-top: 8px; font-size: 13px; color: var(--ink-2); line-height: 1.6; }
+.plan-label { display: inline-block; font-size: 11px; font-weight: 700; color: var(--primary); background: var(--primary-soft); border-radius: 6px; padding: 1px 7px; margin-right: 7px; }
+.plan-skipped { margin-top: 8px; }
+.plan-skipped details { font-size: 12.3px; color: var(--ink-2); }
+.plan-skipped summary { cursor: pointer; color: var(--primary); font-weight: 600; font-size: 12.3px; }
+.plan-skipped ul { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+.plan-skipped li span { color: var(--muted); margin-left: 8px; }
+.plan-empty { font-size: 12.3px; color: var(--muted); }
+
+/* ---------- 视觉识别 / 指令跳过标记 ---------- */
+.flag.vision { background: #eef2ff; color: #4338ca; }
+.flag.ignore { background: #f1f5f9; color: #475569; }
+.data-table tbody tr.ignored td { opacity: .6; }
+.fname-wrap { display: flex; align-items: center; gap: 8px; }
+.row-thumb { width: 34px; height: 26px; object-fit: cover; border-radius: 5px; border: 1px solid var(--line); flex: 0 0 auto; }

@@ -7,6 +7,8 @@
   - 解析失败（文件损坏、加密、无权限）一律降级为空摘要，绝不抛异常中断整批扫描。
 """
 import os
+import io
+import base64
 import hashlib
 import datetime
 
@@ -15,8 +17,12 @@ TEXT_EXTS = {".txt", ".md", ".markdown", ".csv", ".json", ".log", ".ini", ".py",
 PDF_EXTS = {".pdf"}
 DOCX_EXTS = {".docx", ".doc"}
 PPTX_EXTS = {".pptx", ".ppt"}
+# 可交给视觉模型识别的图片后缀（第 3 轮迭代）
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
 MAX_FILE_SIZE_MB = 200  # 超过 200MB 的文件不再解析/归档
+VISION_MAX_SIDE = 768   # 视觉识别前等比缩放的最大边长
+VISION_QUALITY = 75     # 转 JPEG 的质量
 
 
 def file_id_for(path: str) -> str:
@@ -136,7 +142,62 @@ def _human_size(num: int) -> str:
     return f"{num:.1f} TB"
 
 
-def scan_folder(folder: str, ignore_exts=None, recursive: bool = False, skip_empty: bool = False) -> dict:
+def is_image_ext(ext: str) -> bool:
+    """判断后缀是否属于可视觉识别的图片类型。"""
+    return (ext or "").lower() in IMAGE_EXTS
+
+
+def _open_image(path: str):
+    """打开图片并统一转为 RGB（保留 EXIF 方向、透明底补白）。失败抛出异常由调用方降级。"""
+    from PIL import Image, ImageOps
+
+    img = Image.open(path)
+    img.load()
+    try:
+        img = ImageOps.exif_transpose(img)  # 手机照片方向修正
+    except Exception:
+        pass
+    if img.mode in ("RGBA", "LA", "P"):
+        img = img.convert("RGBA")
+        background = Image.new("RGB", img.size, (255, 255, 255))
+        background.paste(img, mask=img.split()[-1])
+        img = background
+    elif img.mode != "RGB":
+        img = img.convert("RGB")
+    return img
+
+
+def prepare_image_b64(path: str, max_side: int = VISION_MAX_SIDE,
+                      quality: int = VISION_QUALITY) -> str:
+    """把图片等比缩放到长边不超过 max_side，转 RGB JPEG 并做 Base64 编码。
+
+    这样可避免原图过大导致多模态接口超时或超限。图片损坏时抛出异常，
+    由上层单文件捕获并降级为「待人工确认」，绝不中断整批任务。
+    """
+    from PIL import Image
+
+    img = _open_image(path)
+    w, h = img.size
+    long_side = max(w, h) or 1
+    if long_side > max_side:
+        scale = max_side / float(long_side)
+        img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=quality, optimize=True)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def make_thumbnail_data_url(path: str, max_side: int = 108) -> str:
+    """生成前端预览用的极小缩略图（data URL）。失败返回空字符串。"""
+    try:
+        b64 = prepare_image_b64(path, max_side=max_side, quality=62)
+        return "data:image/jpeg;base64," + b64
+    except Exception:
+        return ""
+
+
+def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
+                skip_empty: bool = False, vision_enabled: bool = False) -> dict:
     """扫描目录，返回文件元数据与摘要列表。
 
     返回：
@@ -187,7 +248,7 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False, skip_emp
                 if st.st_size > MAX_FILE_SIZE_MB * 1024 * 1024:
                     skipped["too_large"] += 1
                     continue
-                files.append({
+                record = {
                     "file_id": file_id_for(entry.path),
                     "name": name,
                     "path": entry.path,
@@ -196,7 +257,15 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False, skip_emp
                     "size_text": _human_size(st.st_size),
                     "mtime": datetime.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
                     "summary": extract_text(entry.path, 500),
-                })
+                    "vision": False,
+                    "thumb": "",
+                }
+                # 开启视觉识别时，为图片文件生成极小缩略图并打上视觉候选标记
+                # （完整 Base64 在分析阶段按需生成，避免一次性把大图塞进前端）
+                if vision_enabled and is_image_ext(ext):
+                    record["vision"] = True
+                    record["thumb"] = make_thumbnail_data_url(entry.path)
+                files.append(record)
             except (PermissionError, OSError):
                 skipped["hidden"] += 1
                 continue

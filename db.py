@@ -29,6 +29,9 @@ DEFAULT_SETTINGS = {
     "last_folder": "",
     "skip_empty": "0",
     "auto_rename": "1",
+    # 多模态视觉识别（第 3 轮迭代）
+    "vision_enabled": "0",
+    "vision_model": "",
 }
 
 SCHEMA = """

@@ -189,6 +189,20 @@ function bindEvents() {
     renderFiles();
   });
 
+  // 自然语言指令：快捷指令胶囊一键填入 / 再点一次取消
+  $('#agentChips').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-cmd]');
+    if (!chip) return;
+    const input = $('#agentInput');
+    const cmd = chip.dataset.cmd || '';
+    input.value = input.value.trim() === cmd ? '' : cmd;
+    input.focus();
+  });
+  // Ctrl + Enter 直接触发一次 AI 分析
+  $('#agentInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runAnalyze(); }
+  });
+
   // 文件表格事件委托
   $('#fileTbody').addEventListener('change', (e) => {
     if (e.target.classList.contains('row-check')) {
@@ -223,6 +237,7 @@ function bindEvents() {
   $('#btnSaveGeneral').addEventListener('click', saveGeneral);
   $('#chkSkipEmpty').addEventListener('change', saveGeneral);
   $('#chkAutoRename').addEventListener('change', saveGeneral);
+  $('#chkVision').addEventListener('change', toggleVisionInput);
   $('#btnToggleKey').addEventListener('click', () => {
     const input = $('#setApiKey');
     input.type = input.type === 'password' ? 'text' : 'password';
@@ -255,6 +270,7 @@ async function loadFolder(path) {
 
     state.folder = res.folder;
     state.folderId = res.folder_id;
+    hidePlan();
     state.files = (res.files || []).map((f) => ({
       ...f,
       selected: true,
@@ -263,6 +279,11 @@ async function loadFolder(path) {
       reason: '',
       is_duplicate: false,
       duplicate_group: '',
+      ignored: false,
+      action: 'move',
+      vision: !!f.vision,
+      vision_ok: false,
+      thumb: f.thumb || '',
     }));
 
     showWorkspace();
@@ -309,28 +330,34 @@ function renderFiles() {
   const tbody = $('#fileTbody');
   tbody.innerHTML = state.files.map((f, i) => {
     const todo = !f.target_folder || f.target_folder === '待人工确认';
-    const dup = f.is_duplicate ? `<span class="flag dup" title="${esc(f.duplicate_group || '')}">重复/多版本</span>` : '';
-    const todoFlag = todo ? `<span class="flag todo">待确认</span>` : `<span class="flag ok">已分类</span>`;
-    return `<tr data-idx="${i}">
+    const thumb = f.thumb ? `<img class="row-thumb" src="${f.thumb}" alt="" />` : '';
+    return `<tr data-idx="${i}" class="${f.ignored ? 'ignored' : ''}">
       <td class="col-check"><input type="checkbox" class="row-check" data-idx="${i}" ${f.selected ? 'checked' : ''}></td>
-      <td class="col-name"><div class="fname">${esc(f.name)}</div><div class="fmeta">${esc(f.size_text)} · ${esc(f.mtime)}</div></td>
-      <td><input class="cell-input" data-idx="${i}" data-field="target_folder" value="${esc(f.target_folder || '')}" placeholder="待人工确认"></td>
+      <td class="col-name"><div class="fname-wrap">${thumb}<div class="fname">${esc(f.name)}</div></div><div class="fmeta">${esc(f.size_text)} · ${esc(f.mtime)}</div></td>
+      <td><input class="cell-input" data-idx="${i}" data-field="target_folder" value="${esc(f.target_folder || '')}" placeholder="${f.ignored ? '—' : '待人工确认'}"></td>
       <td><input class="cell-input" data-idx="${i}" data-field="new_filename" value="${esc(f.new_filename || f.name)}"></td>
       <td class="col-reason">${esc(f.reason || '—')}</td>
-      <td class="col-flag">${dup}${todoFlag}</td>
+      <td class="col-flag">${rowFlags(f)}</td>
     </tr>`;
   }).join('');
   $('#totalCount').textContent = state.files.length;
+}
+
+/* 生成一行内的所有标记（重复 / 视觉识别 / 指令跳过 / 分类状态） */
+function rowFlags(f) {
+  const dup = f.is_duplicate ? `<span class="flag dup" title="${esc(f.duplicate_group || '')}">重复/多版本</span>` : '';
+  const vision = f.vision_ok ? '<span class="flag vision">视觉识别</span>' : '';
+  const ignored = f.ignored ? '<span class="flag ignore">指令跳过</span>' : '';
+  const todo = !f.target_folder || f.target_folder === '待人工确认';
+  const stateFlag = ignored ? '' : (todo ? '<span class="flag todo">待确认</span>' : '<span class="flag ok">已分类</span>');
+  return dup + vision + ignored + stateFlag;
 }
 
 function updateRowFlag(idx) {
   const f = state.files[idx];
   const row = $(`#fileTbody tr[data-idx="${idx}"]`);
   if (!row) return;
-  const cell = row.querySelector('.col-flag');
-  const todo = !f.target_folder || f.target_folder === '待人工确认';
-  const dup = f.is_duplicate ? `<span class="flag dup">重复/多版本</span>` : '';
-  cell.innerHTML = dup + (todo ? '<span class="flag todo">待确认</span>' : '<span class="flag ok">已分类</span>');
+  row.querySelector('.col-flag').innerHTML = rowFlags(f);
 }
 
 function updateSelection() {
@@ -344,43 +371,90 @@ function updateSelection() {
 async function runAnalyze() {
   if (!state.files.length) return;
   const s = state.settings;
+  const instruction = ($('#agentInput') && $('#agentInput').value.trim()) || '';
+  hidePlan();
   const configured = s.api_base_url && (s.api_key || isLocalUrl(s.api_base_url));
   if (!configured) {
-    await doLocal('未检测到 AI 接口配置，已自动使用本地规则生成建议。');
+    await doLocal(instruction
+      ? '未检测到 AI 接口配置，已忽略自定义指令并改用本地规则生成建议。'
+      : '未检测到 AI 接口配置，已自动使用本地规则生成建议。');
     return;
   }
-  showLoading('AI 正在分析文件内容…');
+  showLoading(instruction ? 'AI 正在理解指令并分析文件…' : 'AI 正在分析文件内容…');
   try {
     const payload = state.files.map((f) => ({
       file_id: f.file_id, name: f.name, ext: f.ext,
       size_text: f.size_text, mtime: f.mtime, summary: f.summary || '',
+      // 图片视觉识别需要真实路径，由后端按需读取并压缩
+      path: f.path,
     }));
-    const res = await call('analyze', state.folder, state.folderId, payload);
+    const res = await call('analyze', state.folder, state.folderId, payload, instruction);
     if (res && res.ok) {
       applyItems(res.items || [], 'ai');
       state.mode = 'ai';
+      renderPlan(res, instruction);
       renderFiles();
       updateSelection();
       hideBanner();
-      toast(`AI 已生成 ${ (res.items || []).length } 条归档建议`, 'success');
+      if (res.warning) showBanner(res.warning, false);
+      const visionCount = (res.items || []).filter((i) => i.vision).length;
+      let msg = `AI 已生成 ${(res.items || []).length} 条归档建议`;
+      if (res.vision_used) msg += `（含 ${visionCount} 张图片视觉识别）`;
+      const failed = (res.vision_failed || []).length;
+      if (failed) msg += `，${failed} 张图片识别失败已标记待人工确认`;
+      toast(msg, failed ? 'warn' : 'success', failed ? 4000 : 2800);
     } else {
       state.mode = 'none';
       showBanner((res && res.error) || 'AI 分析失败', true);
-      toast('AI 分析失败，可点击横幅按钮降级为本地规则整理', 'error', 3600);
+      toast(instruction
+        ? '自定义指令解析失败，已保留扫描列表，可点击横幅降级为本地规则整理'
+        : 'AI 分析失败，可点击横幅按钮降级为本地规则整理', 'error', 3800);
     }
   } catch (e) {
     state.mode = 'none';
     showBanner('AI 服务连接失败：' + e.message, true);
-    toast('AI 服务连接失败', 'error');
+    toast('AI 服务连接失败，已保留扫描列表', 'error');
   } finally {
     hideLoading();
   }
+}
+
+/* ---------------- AI 执行计划卡片 ---------------- */
+function hidePlan() {
+  const card = $('#planCard');
+  if (card) card.classList.add('hidden');
+}
+
+function renderPlan(res, instruction) {
+  const card = $('#planCard');
+  if (!card) return;
+  if (!instruction) { card.classList.add('hidden'); return; }  // 未填写指令不显示计划卡
+
+  const items = res.items || [];
+  const skipped = items.filter((i) => i.action === 'ignore');
+  const summary = (res.plan_summary || '').trim() || '（模型未返回策略摘要，请结合下方理由人工核对）';
+
+  $('#planSummary').innerHTML = `<span class="plan-label">策略摘要</span>${esc(summary)}`;
+  $('#planCount').textContent = `本次指令排除 ${skipped.length} 个文件`;
+
+  if (skipped.length) {
+    const rows = skipped.map((it) => {
+      const f = state.files.find((x) => x.file_id === it.file_id) || {};
+      return `<li><b>${esc(f.name || it.file_id)}</b><span>${esc(it.reason || '按指令本次跳过')}</span></li>`;
+    }).join('');
+    $('#planSkipped').innerHTML =
+      `<details><summary>展开查看被跳过的文件与原因（${skipped.length}）</summary><ul>${rows}</ul></details>`;
+  } else {
+    $('#planSkipped').innerHTML = '<div class="plan-empty">没有文件被指令排除，全部进入归档建议。</div>';
+  }
+  card.classList.remove('hidden');
 }
 
 async function doLocal(reasonText) {
   if (!state.files.length) return;
   showLoading('正在按本地规则生成建议…');
   try {
+    hidePlan();  // 本地规则不产生 Agent 计划
     const payload = state.files.map((f) => ({ file_id: f.file_id, name: f.name, ext: f.ext }));
     const res = await call('local_analyze', payload, state.folder);
     if (res && res.ok) {
@@ -406,15 +480,23 @@ function applyItems(items, mode) {
   state.files.forEach((f) => {
     const it = map[f.file_id];
     if (it) {
+      f.action = it.action || 'move';
+      f.ignored = it.action === 'ignore';
       f.target_folder = it.target_folder || '待人工确认';
       f.new_filename = it.new_filename || f.name;
       f.reason = it.reason || '';
       f.is_duplicate = !!it.is_duplicate;
       f.duplicate_group = it.duplicate_group || '';
+      f.vision_ok = !!it.vision_ok;
+      if (it.vision) f.vision = true;
+      f.selected = !f.ignored;  // 被指令跳过的文件默认不勾选
     } else if (mode === 'ai') {
       f.target_folder = '待人工确认';
       f.reason = 'AI 未返回该文件建议';
       f.is_duplicate = false;
+    } else {
+      f.ignored = false;
+      f.action = 'move';
     }
   });
 }
@@ -778,7 +860,19 @@ function renderSettings() {
   $('#setIgnoreExts').value = state.settings.ignore_exts || '';
   $('#chkSkipEmpty').checked = String(state.settings.skip_empty || '0') === '1';
   $('#chkAutoRename').checked = String(state.settings.auto_rename || '1') === '1';
+  $('#chkVision').checked = String(state.settings.vision_enabled || '0') === '1';
+  $('#setVisionModel').value = state.settings.vision_model || '';
+  toggleVisionInput();
   renderRules();
+}
+
+/* 关闭视觉开关时禁用视觉模型输入框，避免误以为已生效 */
+function toggleVisionInput() {
+  const on = $('#chkVision').checked;
+  const inp = $('#setVisionModel');
+  inp.disabled = !on;
+  inp.style.opacity = on ? '1' : '.55';
+  inp.style.background = on ? '#fff' : '#f4f6fb';
 }
 
 function renderRules() {
@@ -859,6 +953,8 @@ async function saveAI() {
     api_base_url: $('#setBaseUrl').value.trim(),
     api_key: $('#setApiKey').value.trim(),
     model_name: $('#setModel').value.trim(),
+    vision_enabled: $('#chkVision').checked ? '1' : '0',
+    vision_model: $('#setVisionModel').value.trim(),
   };
   showLoading('保存中…');
   try {
@@ -880,6 +976,8 @@ async function testConnection() {
     api_base_url: $('#setBaseUrl').value.trim(),
     api_key: $('#setApiKey').value.trim(),
     model_name: $('#setModel').value.trim(),
+    vision_enabled: $('#chkVision').checked ? '1' : '0',
+    vision_model: $('#setVisionModel').value.trim(),
   };
   const box = $('#aiTestResult');
   box.classList.remove('hidden', 'ok', 'err');

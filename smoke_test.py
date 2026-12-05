@@ -91,7 +91,7 @@ def main():
         sug = ai_client.local_suggestion(scan["files"], rules)
         check("本地规则生成建议", sug["ok"] and len(sug["items"]) == len(scan["files"]))
         by_name = {f["name"]: it for f, it in zip(scan["files"], sug["items"])}
-        check("关键字规则命中发票图片", by_name["发票_2024年3月.png"]["target_folder"] == "发票凭证")
+        check("关键字规则命中发票图片", by_name["报销发票_2024年3月.png"]["target_folder"] == "发票凭证")
         dup_flag = by_name.get("实验报告_终版(1).docx", {}).get("is_duplicate")
         check("识别重复实验报告", bool(dup_flag))
 

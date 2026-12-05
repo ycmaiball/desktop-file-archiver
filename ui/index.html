@@ -56,7 +56,7 @@
       <div class="sidebar-foot">
         <div class="ai-status" id="aiStatus"><span class="dot"></span><span class="txt">检测中…</span></div>
         <div class="offline-tip" id="offlineTip">数据本地存储 · SQLite</div>
-        <div class="version">v1.0.2</div>
+        <div class="version">v1.1.0</div>
       </div>
     </aside>
 
@@ -107,6 +107,23 @@
 
         <!-- 工作区 -->
         <div class="workspace hidden" id="archiveWorkspace">
+          <!-- 自然语言整理指令（可选）：填写后由 AI 生成执行计划并过滤文件 -->
+          <div class="agent-bar" id="agentBar">
+            <div class="agent-head">
+              <svg><use href="#i-spark"></use></svg>
+              <span>自定义整理指令（自然语言，可选）</span>
+              <span class="agent-badge">Agent 规划</span>
+            </div>
+            <textarea id="agentInput" rows="2" maxlength="500"
+              placeholder="可选：输入特殊要求，例如“只整理最近7天的课件，重复实验报告只留最新版”"></textarea>
+            <div class="agent-chips" id="agentChips">
+              <button type="button" class="agent-chip" data-cmd="只整理最近 7 天的文件">只整理最近 7 天的文件</button>
+              <button type="button" class="agent-chip" data-cmd="仅挑出发票、报销单和合同">仅挑出发票、报销单和合同</button>
+              <button type="button" class="agent-chip" data-cmd="重复文件只留最新版，旧版归入待清理">重复文件只留最新版，旧版归入待清理</button>
+            </div>
+            <div class="agent-tip">留空则按原有全量智能归档逻辑处理；填写后点击「AI 智能分析」由模型生成执行计划。</div>
+          </div>
+
           <div class="folder-bar">
             <div class="folder-info">
               <div class="folder-icon"><svg><use href="#i-folder"></use></svg></div>
@@ -143,6 +160,16 @@
             </div>
             <h3>这个目录很干净，没有需要整理的文件</h3>
             <p>已自动过滤隐藏文件与被忽略的后缀。可以换一个文件夹试试。</p>
+          </div>
+
+          <!-- AI 执行计划（仅在填写自然语言指令后显示） -->
+          <div class="plan-card hidden" id="planCard">
+            <div class="plan-head">
+              <div class="plan-title"><svg><use href="#i-spark"></use></svg><span>AI 执行计划</span></div>
+              <span class="plan-count" id="planCount"></span>
+            </div>
+            <div class="plan-summary" id="planSummary"></div>
+            <div class="plan-skipped" id="planSkipped"></div>
           </div>
 
           <div class="table-card hidden" id="fileTableWrap">
@@ -276,6 +303,21 @@
               </div>
             </div>
             <div class="field"><label>Model</label><input type="text" id="setModel" placeholder="gpt-4o-mini / qwen2.5 / llama3" /></div>
+
+            <!-- 视觉多模态识别（第 3 轮迭代） -->
+            <div class="switch-row">
+              <div>
+                <div class="switch-name">启用视觉模型识别图片/截图</div>
+                <div class="switch-desc">开启后，扫描到的 .png / .jpg / .jpeg / .webp 图片会先压缩再交给视觉模型识别真实内容</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="chkVision" /><span></span></label>
+            </div>
+            <div class="field" style="margin-top:12px">
+              <label>视觉模型名称（选填）</label>
+              <input type="text" id="setVisionModel" placeholder="留空则复用上方主模型，如 qwen-vl-plus / gpt-4o-mini" />
+              <small class="hint">既支持用同一个多模态大模型全部处理，也支持「主文本模型 + 独立视觉模型」分离配置。</small>
+            </div>
+
             <div class="field-actions">
               <button class="btn primary" id="btnSaveAI"><svg><use href="#i-check"></use></svg>保存设置</button>
               <button class="btn outline" id="btnTest"><svg><use href="#i-spark"></use></svg>测试连接</button>

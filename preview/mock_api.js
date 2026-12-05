@@ -27,10 +27,15 @@
     ['发票_2024年3月.png', '.png', '238 KB', ''],
     ['现场照片_扫描件.jpg', '.jpg', '1.8 MB', ''],
   ];
+  const THUMB = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="68" height="52"><rect width="68" height="52" rx="6" fill="#eef2ff"/><rect x="8" y="10" width="52" height="32" rx="3" fill="#e0e7ff" stroke="#818cf8"/><text x="34" y="32" font-size="10" text-anchor="middle" fill="#4f46e5">IMG</text></svg>'
+  );
   const scanFiles = FILES.map((f, i) => ({
     file_id: 'f' + (1000 + i),
     name: f[0], ext: f[1], size_text: f[2], mtime: '2026-11-30 1' + (i % 9) + ':2' + i,
     path: 'D:\\演示\\杂乱文件夹\\' + f[0], summary: f[3],
+    vision: ['.png', '.jpg', '.jpeg', '.webp'].indexOf(f[1]) >= 0,
+    thumb: ['.png', '.jpg', '.jpeg', '.webp'].indexOf(f[1]) >= 0 ? THUMB : '',
   }));
   const items = [
     { file_id: 'f1000', target_folder: '文档资料', new_filename: '数据结构_第3章_树与二叉树.pdf', is_duplicate: false, duplicate_group: '', reason: '教材讲义类文档，归入文档资料' },
@@ -52,7 +57,7 @@
     api: {
       get_bootstrap: () => p({
         ok: true,
-        settings: { api_base_url: 'https://api.openai.com/v1', api_key: '', model_name: 'gpt-4o-mini', ignore_exts: '.tmp,.lnk,.ini', recursive: '0', skip_empty: '0', auto_rename: '1' },
+        settings: { api_base_url: 'https://api.openai.com/v1', api_key: 'sk-preview-demo', model_name: 'gpt-4o-mini', ignore_exts: '.tmp,.lnk,.ini', recursive: '0', skip_empty: '0', auto_rename: '1', vision_enabled: '1', vision_model: '' },
         rules: [{ id: 1, pattern: '发票', match_type: 'keyword', target_folder: '发票凭证', enabled: 1 }],
         stats: STATS,
         folders: [
@@ -65,7 +70,24 @@
       choose_folder: () => p({ ok: true, path: 'D:\\演示\\杂乱文件夹' }),
       scan: () => p({ ok: true, folder: 'D:\\演示\\杂乱文件夹', folder_id: 1, files: scanFiles, skipped: { hidden: 2, ignored: 1 } }),
       local_analyze: () => p({ ok: true, items: items }),
-      analyze: () => p({ ok: true, items: items }),
+      analyze: (folder, folderId, files, instruction) => {
+        const hasInstr = !!(instruction && String(instruction).trim());
+        const visionIds = { f1006: 1, f1007: 1 };
+        let list = items.map((it) => ({
+          ...it,
+          action: 'move',
+          vision: !!visionIds[it.file_id],
+          vision_ok: !!visionIds[it.file_id],
+        }));
+        let summary = '';
+        if (hasInstr) {
+          summary = '仅保留最近 7 天的课件类文件，其余按指令跳过';
+          list = list.map((it, i) => (i >= 6
+            ? { ...it, action: 'ignore', reason: '不在“最近 7 天课件”范围内，按指令跳过' }
+            : it));
+        }
+        return p({ ok: true, items: list, plan_summary: summary, vision_used: true, vision_failed: [] });
+      },
       get_stats: () => p({ ok: true, stats: STATS }),
       list_batches: () => p({ ok: true, batches: batches }),
       batch_detail: (id) => p({ ok: true, batch: { id: id, created_at: '2026-12-01 10:22:31' }, operations: items.slice(0, 6).map((it, i) => ({ original_path: scanFiles[i].path, ai_category: it.target_folder, op_status: 'moved' })) }),

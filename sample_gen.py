@@ -140,28 +140,115 @@ def _write_text(path: str, content: str) -> bool:
         return False
 
 
-def _write_image(path: str, text: str, color=(240, 244, 250)) -> bool:
+def _load_font(size: int):
+    """优先加载 Windows 中文字体，保证示例图片里的中文可正常显示。"""
+    from PIL import ImageFont
+
+    win_dir = os.environ.get("WINDIR", r"C:\Windows")
+    for name in ("msyh.ttc", "msyhbd.ttc", "simhei.ttf", "simsun.ttc"):
+        path = os.path.join(win_dir, "Fonts", name)
+        try:
+            if os.path.exists(path):
+                return ImageFont.truetype(path, size)
+        except Exception:
+            continue
+    try:
+        return ImageFont.load_default()
+    except Exception:
+        return None
+
+
+def _write_ppt_screenshot(path: str) -> bool:
+    """生成一张模拟「课堂 PPT 截图」的测试图片（用于演示视觉识别）。"""
     try:
         from PIL import Image, ImageDraw
-        img = Image.new("RGB", (720, 440), color)
+
+        img = Image.new("RGB", (1000, 620), (255, 255, 255))
         draw = ImageDraw.Draw(img)
-        draw.rectangle([30, 30, 690, 410], outline=(120, 140, 170), width=2)
-        draw.text((60, 80), text, fill=(40, 60, 90))
-        draw.text((60, 140), "Amount / No. / Date (sample scan)", fill=(90, 100, 120))
-        img.save(path)
+        f_title = _load_font(34)
+        f_sub = _load_font(22)
+        f_body = _load_font(20)
+        f_small = _load_font(16)
+
+        # 顶部标题栏
+        draw.rectangle([0, 0, 1000, 96], fill=(79, 70, 229))
+        draw.text((48, 28), "数智编程技术基础", font=f_title, fill=(255, 255, 255))
+        draw.text((760, 40), "第 3 章 · 文件与数据", font=f_small, fill=(224, 231, 255))
+        # 正文要点
+        draw.text((60, 138), "3.1  文件系统的组织方式", font=f_sub, fill=(30, 41, 59))
+        bullets = [
+            "• 目录树：以文件夹为节点的层级结构",
+            "• 路径：绝对路径与相对路径的区别",
+            "• 文件操作：创建、读取、移动、删除",
+            "• 用 Python 的 os / pathlib 批量处理文件",
+        ]
+        y = 196
+        for line in bullets:
+            draw.text((84, y), line, font=f_body, fill=(51, 65, 85))
+            y += 44
+        # 代码块
+        draw.rounded_rectangle([84, 392, 916, 520], radius=10, fill=(241, 245, 249), outline=(203, 213, 225))
+        draw.text((104, 410), "import os", font=f_body, fill=(30, 64, 175))
+        draw.text((104, 444), "for name in os.listdir('资料'):", font=f_body, fill=(30, 64, 175))
+        draw.text((124, 478), "print(name)", font=f_body, fill=(30, 64, 175))
+        # 页脚
+        draw.line([48, 566, 952, 566], fill=(226, 232, 240), width=2)
+        draw.text((48, 578), "数智编程技术基础 · 课件", font=f_small, fill=(100, 116, 139))
+        draw.text((886, 578), "12 / 24", font=f_small, fill=(100, 116, 139))
+        img.save(path, quality=88)
         return True
     except Exception:
-        # 最小合法 PNG 兜底
-        try:
-            import base64
-            png = base64.b64decode(
-                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
-            )
-            with open(path, "wb") as f:
-                f.write(png)
-            return True
-        except Exception:
-            return False
+        return False
+
+
+def _write_invoice_image(path: str) -> bool:
+    """生成一张模拟「报销发票」的测试图片（用于演示视觉识别）。"""
+    try:
+        from PIL import Image, ImageDraw
+
+        img = Image.new("RGB", (900, 620), (252, 250, 244))
+        draw = ImageDraw.Draw(img)
+        f_title = _load_font(30)
+        f_label = _load_font(18)
+        f_body = _load_font(18)
+        f_total = _load_font(24)
+        f_small = _load_font(14)
+
+        draw.rectangle([18, 18, 882, 602], outline=(196, 178, 140), width=2)
+        draw.text((300, 40), "电子发票（普通发票）", font=f_title, fill=(120, 53, 15))
+        draw.text((60, 96), "发票代码：044001900111", font=f_label, fill=(87, 83, 78))
+        draw.text((470, 96), "发票号码：25880036", font=f_label, fill=(87, 83, 78))
+        draw.text((60, 128), "开票日期：2024 年 03 月 15 日", font=f_label, fill=(87, 83, 78))
+        draw.line([50, 164, 850, 164], fill=(214, 196, 160), width=1)
+
+        draw.text((60, 180), "购买方：某某大学  ·  纳税人识别号：1234567890ABCDEF", font=f_body, fill=(68, 64, 60))
+        draw.text((60, 214), "项目名称", font=f_label, fill=(120, 113, 108))
+        draw.text((560, 214), "金额（元）", font=f_label, fill=(120, 113, 108))
+        draw.line([50, 244, 850, 244], fill=(214, 196, 160), width=1)
+
+        rows = [
+            ("办公用品 · 打印纸 A4（2 包）", "120.00"),
+            ("实验耗材 · 电子元件套装", "860.00"),
+            ("图书资料 ·《数智编程技术基础》", "300.00"),
+        ]
+        y = 262
+        for name, amount in rows:
+            draw.text((60, y), name, font=f_body, fill=(41, 37, 36))
+            draw.text((600, y), amount, font=f_body, fill=(41, 37, 36))
+            y += 48
+        draw.line([50, y + 6, 850, y + 6], fill=(214, 196, 160), width=1)
+        draw.text((60, y + 24), "价税合计（大写）：壹仟贰佰捌拾元整", font=f_body, fill=(120, 53, 15))
+        draw.text((600, y + 24), "¥ 1,280.00", font=f_total, fill=(185, 28, 28))
+
+        # 右下角红色发票专用章（示意）
+        draw.ellipse([660, 470, 848, 586], outline=(220, 38, 38), width=3)
+        draw.text((702, 504), "发票专用章", font=f_small, fill=(220, 38, 38))
+        draw.text((712, 526), "（示意）", font=f_small, fill=(220, 38, 38))
+        draw.text((60, 540), "收款人：李会计      复核：王老师      开票人：张同学", font=f_small, fill=(120, 113, 108))
+        img.save(path, quality=88)
+        return True
+    except Exception:
+        return False
 
 
 def generate_sample_folder(folder: str) -> dict:
@@ -250,14 +337,13 @@ def generate_sample_folder(folder: str) -> dict:
         ],
     ))
 
-    # 9、10. 两张图片（无正文，用于演示“待人工确认”）
-    record("发票_2024年3月.png", _write_image(
-        os.path.join(folder, "发票_2024年3月.png"), "INVOICE 2024-03  (scan image)",
-        color=(250, 246, 238),
+    # 9、10. 两张「多模态演示」图片：课堂 PPT 截图 + 报销发票
+    #       （开启视觉识别后，模型能读懂图片内容并给出精准归档建议）
+    record("课堂PPT截图_数智编程_第3章.png", _write_ppt_screenshot(
+        os.path.join(folder, "课堂PPT截图_数智编程_第3章.png"),
     ))
-    record("现场照片_扫描件.jpg", _write_image(
-        os.path.join(folder, "现场照片_扫描件.jpg"), "SITE PHOTO  (scan image)",
-        color=(238, 244, 240),
+    record("报销发票_2024年3月.png", _write_invoice_image(
+        os.path.join(folder, "报销发票_2024年3月.png"),
     ))
 
     return {"ok": True, "folder": folder, "created": created, "errors": errors}

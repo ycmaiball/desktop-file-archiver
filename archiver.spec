@@ -33,6 +33,12 @@ hiddenimports = [
     "webview.platforms.winforms",
     "webview.platforms.edgechromium",
     "webview.platforms.mshtml",
+    # Pillow：视觉识别前的图片压缩（PIL 在函数内延迟导入，这里显式声明防止漏包）
+    "PIL",
+    "PIL.Image",
+    "PIL.ImageDraw",
+    "PIL.ImageFont",
+    "PIL.ImageOps",
 ]
 hiddenimports += collect_submodules("webview")
 

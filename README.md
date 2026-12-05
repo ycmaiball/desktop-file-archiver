@@ -10,7 +10,7 @@
 ## ⬇️ 直接下载（Windows 用户）
 
 1. 打开本仓库的 [**Releases**](../../releases/latest) 页面；
-2. 下载 `desktop-file-archiver-v1.0.2.exe`（后续版本为 `desktop-file-archiver-*.exe`）；
+2. 下载 `desktop-file-archiver-v1.1.0.exe`（后续版本为 `desktop-file-archiver-*.exe`）；
 3. 双击运行即可，**无需安装 Python 或任何依赖**。
 
 > 单文件绿色版，约 26 MB。首次运行会在 exe 同目录生成 `data/` 文件夹保存数据库与日志；卸载直接删除 exe 与该文件夹即可。
@@ -63,10 +63,13 @@ desktop-file-archiver/
 | 安全执行 | 自动建子目录、`shutil.move` 移动、同名自动追加序号、逐条入库、单文件失败不中断整批 |
 | 一键撤销 | 历史批次按 `new_path → original_path` 逐一还原，清理空目录，批次状态改为 `rolled_back` |
 | 历史与统计 | 批次列表 / 明细 / 删除、文件名与分类检索、打开文件 / 在资源管理器中定位、分类分布柱状图 + 近 7 天趋势图（纯 CSS/SVG，无 CDN） |
-| 规则与设置 | 自定义规则（关键字 / 扩展名，启用禁用删除）、AI 接口（Base URL / Key / Model / 测试连接）、忽略后缀、示例生成器 |
+| 规则与设置 | 自定义规则（关键字 / 扩展名，启用禁用删除）、AI 接口（Base URL / Key / Model / 测试连接）、忽略后缀、示例生成器、视觉模型开关 |
+| Agent 指令 | 自然语言整理指令（可选）+ 快捷指令胶囊；AI 输出执行计划 `plan_summary` 与逐条 `action`（move / ignore），预览表上方展示策略摘要与被过滤文件 |
+| 视觉识别 | 开启后图片先压缩（长边 ≤768px、JPEG q75、Base64）再走视觉模型，识别真实内容并生成规范中文名；失败单张降级为「待人工确认」，不中断整批 |
 
 ### AI 与降级
-- System Prompt 要求模型**只输出纯 JSON**：`{"items":[{"file_id","target_folder","new_filename","is_duplicate","duplicate_group","reason"}]}`。
+- System Prompt 要求模型**只输出纯 JSON**：未填写指令时 `{"items":[{"file_id","target_folder","new_filename","is_duplicate","duplicate_group","reason"}]}`；填写指令后额外返回 `plan_summary` 与每条 `action`。
+- **视觉识别**：视觉模型单独提示词，逐张图片调用；任何一张图片损坏或模型不支持图片（HTTP 400）都只降级该图片，文档分类不受影响。
 - 无法判断（纯图片、加密/损坏文件无摘要）时 `target_folder` 置为 `"待人工确认"`，不编造。
 - 后端对返回做正则截取 `{...}` + `json.loads` 容错，模型多输出文字也不会崩溃。
 - **断网 / Key 无效 / 超时**：捕获异常后保留已扫描文件，展示提示横幅，并提供「降级为本地规则整理」按钮继续走通。
@@ -147,6 +150,13 @@ py build_exe.py          # 等价于对 archiver.spec 执行 PyInstaller，并�
 ---
 
 ## 七、更新日志
+
+### v1.1.0（2026-12-06）· 第 3 轮迭代
+
+- **自然语言指令模式（Agent 规划与过滤）**：智能归档页新增「自定义整理指令」输入框与 3 个一键填入的快捷指令胶囊；填写后 AI 会先理解指令，返回 `plan_summary` 执行策略，并逐条给出 `action`（`move` 正常归档 / `ignore` 按指令本次跳过）。预览表格上方会显示「AI 执行计划」卡片，展示策略摘要与被指令排除的文件数量（可展开查看文件与原因）。留空则完全保持原有全量智能归档逻辑。
+- **图片视觉多模态识别（Vision）**：设置页新增「启用视觉模型识别图片/截图」开关与「视觉模型名称（选填）」。开启后，扫描到的 `.png` / `.jpg` / `.jpeg` / `.webp` 图片会先用 Pillow 等比缩放到长边 ≤ 768px、转 RGB JPEG（质量 75）并 Base64 编码，再以 OpenAI 兼容视觉格式交给模型识别真实内容，生成精准目录、规范中文文件名与理由；预览表会显示 `[视觉识别]` 标签与极简缩略图。
+- **异常兜底**：图片损坏或模型不支持图片（HTTP 400 / unsupported image 等）时，仅该图片降级为「待人工确认」并标注「视觉识别失败或当前模型不支持图片」，绝不中断同批次其它文档的归档。
+- **冷启动演示**：示例文件夹新增两张用 Pillow 生成的模拟图片（课堂 PPT 截图、报销发票），可直接演示多模态归档效果。
 
 ### v1.0.2（2026-12-02）
 

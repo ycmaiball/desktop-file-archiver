@@ -124,6 +124,7 @@ class Api:
             ignore_exts=ignore_exts,
             recursive=bool(recursive),
             skip_empty=str(settings.get("skip_empty", "0")) == "1",
+            vision_enabled=str(settings.get("vision_enabled", "0")) == "1",
         )
         if not result.get("ok"):
             return result
@@ -134,11 +135,18 @@ class Api:
         return result
 
     @api_method
-    def analyze(self, folder, folder_id, files):
+    def analyze(self, folder, folder_id, files, instruction="", vision_enabled=None):
         settings = db.get_settings()
         rules = db.list_rules()
         subfolders = scanner.list_subfolders(folder) if folder else []
-        result = ai_client.analyze(settings, folder or "", files or [], rules, subfolders)
+        # vision_enabled 为空时以「设置页开关」为准；前端也可显式覆盖
+        if vision_enabled is None:
+            vision_enabled = str(settings.get("vision_enabled", "0")) == "1"
+        result = ai_client.analyze(
+            settings, folder or "", files or [], rules, subfolders,
+            user_instruction=instruction or "",
+            vision_enabled=bool(vision_enabled),
+        )
         result["mode"] = "ai"
         return result
 
