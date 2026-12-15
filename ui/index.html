@@ -32,15 +32,14 @@
     <!-- 左侧固定导航 -->
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-logo">
-          <svg><use href="#i-folder-plus"></use></svg>
-        </div>
+        <div class="brand-seal" aria-hidden="true">档</div>
         <div class="brand-text">
           <strong>归档管家</strong>
           <span>数智编程技术基础</span>
         </div>
       </div>
 
+      <div class="nav-label">工作台</div>
       <nav class="nav">
         <button class="nav-item active" data-page="archive">
           <svg><use href="#i-scan"></use></svg><span>智能归档</span>
@@ -56,7 +55,7 @@
       <div class="sidebar-foot">
         <div class="ai-status" id="aiStatus"><span class="dot"></span><span class="txt">检测中…</span></div>
         <div class="offline-tip" id="offlineTip">数据本地存储 · SQLite</div>
-        <div class="version">v1.1.0</div>
+        <div class="version"><span>个人标志性成果</span><b>v1.2.0</b></div>
       </div>
     </aside>
 
@@ -67,41 +66,63 @@
           <h1 id="pageTitle">智能归档</h1>
           <p id="pageSub">扫描文件夹，AI 帮你把文件归置得井井有条</p>
         </div>
+        <div class="topbar-mark">
+          <span class="topbar-seal" aria-hidden="true">本<br />机</span>
+          <span class="topbar-note">数据保存在本机<br />断网也可整理</span>
+        </div>
       </header>
 
       <!-- ============ 页面 1：智能归档 ============ -->
       <section class="page active" id="page-archive">
         <!-- 空状态：未选择目录 -->
-        <div class="empty-state" id="archiveEmpty">
-          <div class="empty-art">
-            <svg viewBox="0 0 200 160">
-              <defs>
-                <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#22d3ee"/>
-                </linearGradient>
-              </defs>
-              <rect x="24" y="52" width="152" height="90" rx="14" fill="#eef2ff" stroke="url(#g1)" stroke-width="2.5"/>
-              <path d="M24 66a14 14 0 0 1 14-14h36l12 12h72" fill="#e0e7ff" stroke="url(#g1)" stroke-width="2.5"/>
-              <rect x="58" y="30" width="54" height="42" rx="6" fill="#fff" stroke="#c7d2fe" stroke-width="2" transform="rotate(-8 85 51)"/>
-              <rect x="76" y="22" width="54" height="42" rx="6" fill="#fff" stroke="#a5b4fc" stroke-width="2" transform="rotate(6 103 43)"/>
-              <path d="M88 34h30M88 42h22M88 50h26" stroke="#c7d2fe" stroke-width="2.4" stroke-linecap="round"/>
-              <circle cx="150" cy="118" r="17" fill="url(#g1)"/>
-              <path d="M143 118l5 5 10-11" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <div class="empty-state hero" id="archiveEmpty">
+          <div class="empty-copy">
+            <div class="hero-kicker">个人档案室 · 本地运行</div>
+            <h2>把散落的文件，<br />归回它们的卷宗。</h2>
+            <p>选择一个杂乱的文件夹，AI 会读取内容、识别版本并给出归档建议；也可以在本地规则下直接整理。所有文件与记录都只留在你自己的电脑上。</p>
+            <div class="empty-actions">
+              <button class="btn primary lg" id="btnPickStart">
+                <svg><use href="#i-folder"></use></svg>选择文件夹
+              </button>
+              <button class="btn outline lg" id="btnSampleStart">
+                <svg><use href="#i-spark"></use></svg>生成示例杂乱文件夹体验
+              </button>
+            </div>
+            <div class="recent-dirs hidden" id="recentDirs">
+              <span class="recent-title">最近整理过的目录</span>
+              <div class="recent-list" id="recentList"></div>
+            </div>
+          </div>
+          <div class="empty-art" aria-hidden="true">
+            <svg viewBox="0 0 360 300">
+              <circle cx="200" cy="148" r="128" fill="#eae3d2"/>
+              <circle cx="200" cy="148" r="128" fill="none" stroke="#d6ccb7" stroke-width="1"/>
+              <ellipse cx="190" cy="266" rx="126" ry="9" fill="#dcd3c0" opacity=".55"/>
+              <!-- 后方卷宗 -->
+              <g transform="rotate(6 210 140)">
+                <rect x="150" y="46" width="128" height="180" fill="#f7f2e6" stroke="#2f4c42" stroke-width="1.5"/>
+                <path d="M168 70h72M168 86h94M168 102h70M168 118h86M168 134h58" stroke="#9b9482" stroke-width="1.6"/>
+              </g>
+              <!-- 前方卷宗 -->
+              <g transform="rotate(-6 180 140)">
+                <rect x="118" y="40" width="132" height="186" fill="#fffdf6" stroke="#2f4c42" stroke-width="1.6"/>
+                <rect x="134" y="60" width="52" height="7" fill="#2f4c42" opacity=".82"/>
+                <path d="M134 82h96M134 98h84M134 114h92M134 130h64M134 146h80M134 162h72" stroke="#c6bea9" stroke-width="1.8"/>
+                <path d="M134 190h44" stroke="#b5452d" stroke-width="2"/>
+              </g>
+              <!-- 档案夹 -->
+              <path d="M70 150a8 8 0 0 1 8-8h78l14 18h120a8 8 0 0 1 8 8v80a8 8 0 0 1-8 8H78a8 8 0 0 1-8-8v-98z" fill="#f1ebdb" stroke="#2f4c42" stroke-width="1.7"/>
+              <path d="M70 168h228" stroke="#2f4c42" stroke-width="1.2" opacity=".5"/>
+              <rect x="96" y="196" width="84" height="40" fill="#fffdf6" stroke="#c9c0ab" stroke-width="1.2"/>
+              <path d="M106 210h52M106 222h36" stroke="#8c8472" stroke-width="1.6"/>
+              <!-- 朱砂印章 -->
+              <g transform="rotate(-6 280 86)">
+                <rect x="244" y="50" width="72" height="72" rx="4" fill="#b5452d"/>
+                <rect x="250" y="56" width="60" height="60" rx="2" fill="none" stroke="#f8f0e0" stroke-width="1.4"/>
+                <text x="280" y="102" text-anchor="middle" font-family="'SimSun','Songti SC','Noto Serif SC',serif" font-size="42" font-weight="700" fill="#f8f0e0">归</text>
+              </g>
+              <path d="M74 96l4 10 10 4-10 4-4 10-4-10-10-4 10-4z" fill="none" stroke="#b5452d" stroke-width="1.5"/>
             </svg>
-          </div>
-          <h2>开始整理你的文件吧</h2>
-          <p>选择一个杂乱的文件夹，AI 会读取文件内容并给出归档建议；<br>你也可以先生成一批示例文件，快速体验完整流程。</p>
-          <div class="empty-actions">
-            <button class="btn primary lg" id="btnPickStart">
-              <svg><use href="#i-folder"></use></svg>选择文件夹
-            </button>
-            <button class="btn outline lg" id="btnSampleStart">
-              <svg><use href="#i-spark"></use></svg>生成示例杂乱文件夹体验
-            </button>
-          </div>
-          <div class="recent-dirs hidden" id="recentDirs">
-            <span class="recent-title">最近管理过的目录</span>
-            <div class="recent-list" id="recentList"></div>
           </div>
         </div>
 
@@ -153,9 +174,9 @@
           <div class="empty-state small hidden" id="scanEmpty">
             <div class="empty-art mini">
               <svg viewBox="0 0 120 100">
-                <rect x="14" y="30" width="92" height="56" rx="10" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="2"/>
-                <path d="M14 40a10 10 0 0 1 10-10h22l8 8h52" fill="#e2e8f0" stroke="#cbd5e1" stroke-width="2"/>
-                <path d="M42 60h36" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+                <rect x="14" y="30" width="92" height="56" rx="8" fill="#f3eddf" stroke="#8c8472" stroke-width="1.8"/>
+                <path d="M14 40a10 10 0 0 1 10-10h22l8 8h52" fill="#eae3d2" stroke="#8c8472" stroke-width="1.8"/>
+                <path d="M42 60h36" stroke="#b5452d" stroke-width="2.2" stroke-linecap="round"/>
               </svg>
             </div>
             <h3>这个目录很干净，没有需要整理的文件</h3>
@@ -243,7 +264,7 @@
             </table>
           </div>
           <div class="empty-state small hidden" id="batchEmpty">
-            <div class="empty-art mini"><svg viewBox="0 0 120 100"><circle cx="60" cy="46" r="26" fill="#eef2ff" stroke="#c7d2fe" stroke-width="2"/><path d="M60 34v14l9 6" stroke="#818cf8" stroke-width="2.6" fill="none" stroke-linecap="round"/><path d="M40 80h40" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/></svg></div>
+            <div class="empty-art mini"><svg viewBox="0 0 120 100"><circle cx="60" cy="46" r="26" fill="#f3eddf" stroke="#8c8472" stroke-width="1.8"/><path d="M60 34v14l9 6" stroke="#2f4c42" stroke-width="2.2" fill="none" stroke-linecap="round"/><path d="M40 80h40" stroke="#b5452d" stroke-width="2.2" stroke-linecap="round"/></svg></div>
             <h3>暂无归档记录</h3>
             <p>去「智能归档」选择文件夹，完成第一次整理后这里就会有数据。</p>
           </div>
@@ -258,7 +279,7 @@
           </div>
           <div id="searchResults" class="search-results"></div>
           <div class="empty-state small hidden" id="searchEmpty">
-            <div class="empty-art mini"><svg viewBox="0 0 120 100"><circle cx="54" cy="46" r="22" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="2.4"/><path d="M70 62l16 16" stroke="#cbd5e1" stroke-width="3" stroke-linecap="round"/></svg></div>
+            <div class="empty-art mini"><svg viewBox="0 0 120 100"><circle cx="54" cy="46" r="22" fill="#f3eddf" stroke="#8c8472" stroke-width="1.8"/><circle cx="54" cy="46" r="7" fill="none" stroke="#b5452d" stroke-width="1.8"/><path d="M70 62l16 16" stroke="#2f4c42" stroke-width="2.6" stroke-linecap="round"/></svg></div>
             <h3>未找到匹配文件，请尝试其他关键词</h3>
             <p>换一个更简短的关键词，或先确认文件已被归档。</p>
           </div>
@@ -267,98 +288,102 @@
 
       <!-- ============ 页面 3：规则与设置 ============ -->
       <section class="page" id="page-settings">
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-head"><h3>自定义归档规则</h3><span class="muted">优先级高于 AI 语义判断</span></div>
-            <form class="rule-form" id="ruleForm">
-              <div class="field-row">
-                <div class="field">
-                  <label>匹配方式</label>
-                  <select id="ruleType">
-                    <option value="keyword">文件名包含关键字</option>
-                    <option value="ext">扩展名精确匹配</option>
-                  </select>
+        <div class="settings-cols">
+          <!-- 左列：规则 + 扫描设置 -->
+          <div class="settings-col">
+            <div class="card">
+              <div class="card-head"><h3>自定义归档规则</h3><span class="muted">优先级高于 AI 语义判断</span></div>
+              <form class="rule-form" id="ruleForm">
+                <div class="field-row">
+                  <div class="field">
+                    <label>匹配方式</label>
+                    <select id="ruleType">
+                      <option value="keyword">文件名包含关键字</option>
+                      <option value="ext">扩展名精确匹配</option>
+                    </select>
+                  </div>
+                  <div class="field grow">
+                    <label>关键字 / 扩展名</label>
+                    <input type="text" id="rulePattern" placeholder="如：发票  或  .pdf" />
+                  </div>
+                  <div class="field">
+                    <label>归入目录</label>
+                    <input type="text" id="ruleTarget" placeholder="如：发票凭证" />
+                  </div>
+                  <button class="btn primary" type="submit"><svg><use href="#i-plus"></use></svg>添加</button>
                 </div>
-                <div class="field grow">
-                  <label>关键字 / 扩展名</label>
-                  <input type="text" id="rulePattern" placeholder="如：发票  或  .pdf" />
-                </div>
-                <div class="field">
-                  <label>归入目录</label>
-                  <input type="text" id="ruleTarget" placeholder="如：发票凭证" />
-                </div>
-                <button class="btn primary" type="submit"><svg><use href="#i-plus"></use></svg>添加</button>
+              </form>
+              <div class="rule-list" id="ruleList"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h3>扫描与忽略设置</h3></div>
+              <div class="field"><label>忽略的后缀（英文逗号分隔）</label>
+                <input type="text" id="setIgnoreExts" placeholder=".tmp,.lnk,.ini" />
+                <small class="hint">这些后缀的文件在扫描时会被直接跳过，避免把系统临时文件纳入整理。</small>
               </div>
-            </form>
-            <div class="rule-list" id="ruleList"></div>
+              <div class="switch-row">
+                <div>
+                  <div class="switch-name">扫描时自动跳过空文件（0 字节）</div>
+                  <div class="switch-desc">避免把空占位文件纳入归档结果</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="chkSkipEmpty" /><span></span></label>
+              </div>
+              <div class="switch-row">
+                <div>
+                  <div class="switch-name">重名文件自动追加序号</div>
+                  <div class="switch-desc">关闭后，目标位置已存在同名文件时该文件将跳过并提示</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="chkAutoRename" /><span></span></label>
+              </div>
+              <div class="field-actions"><button class="btn primary" id="btnSaveGeneral"><svg><use href="#i-check"></use></svg>保存</button></div>
+            </div>
           </div>
 
-          <div class="card">
-            <div class="card-head"><h3>AI 接口设置</h3><span class="muted">OpenAI 兼容格式 / 本地 Ollama</span></div>
-            <div class="field"><label>Base URL</label><input type="text" id="setBaseUrl" placeholder="https://api.openai.com/v1 或 http://localhost:11434/v1" /></div>
-            <div class="field"><label>API Key</label>
-              <div class="input-with-btn">
-                <input type="password" id="setApiKey" placeholder="sk-...（本地 Ollama 可留空）" />
-                <button class="btn ghost sm" type="button" id="btnToggleKey">显示</button>
+          <!-- 右列：AI 接口 + 示例工具 -->
+          <div class="settings-col">
+            <div class="card">
+              <div class="card-head"><h3>AI 接口设置</h3><span class="muted">OpenAI 兼容格式 / 本地 Ollama</span></div>
+              <div class="field"><label>Base URL</label><input type="text" id="setBaseUrl" placeholder="https://api.openai.com/v1 或 http://localhost:11434/v1" /></div>
+              <div class="field"><label>API Key</label>
+                <div class="input-with-btn">
+                  <input type="password" id="setApiKey" placeholder="sk-...（本地 Ollama 可留空）" />
+                  <button class="btn ghost sm" type="button" id="btnToggleKey">显示</button>
+                </div>
               </div>
-            </div>
-            <div class="field"><label>Model</label><input type="text" id="setModel" placeholder="gpt-4o-mini / qwen2.5 / llama3" /></div>
+              <div class="field"><label>Model</label><input type="text" id="setModel" placeholder="gpt-4o-mini / qwen2.5 / llama3" /></div>
 
-            <!-- 视觉多模态识别（第 3 轮迭代） -->
-            <div class="switch-row">
-              <div>
-                <div class="switch-name">启用视觉模型识别图片/截图</div>
-                <div class="switch-desc">开启后，扫描到的 .png / .jpg / .jpeg / .webp 图片会先压缩再交给视觉模型识别真实内容</div>
+              <!-- 视觉多模态识别（第 3 轮迭代） -->
+              <div class="switch-row">
+                <div>
+                  <div class="switch-name">启用视觉模型识别图片/截图</div>
+                  <div class="switch-desc">开启后，扫描到的 .png / .jpg / .jpeg / .webp 图片会先压缩再交给视觉模型识别真实内容</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="chkVision" /><span></span></label>
               </div>
-              <label class="switch"><input type="checkbox" id="chkVision" /><span></span></label>
-            </div>
-            <div class="field" style="margin-top:12px">
-              <label>视觉模型名称（选填）</label>
-              <input type="text" id="setVisionModel" placeholder="留空则复用上方主模型，如 qwen-vl-plus / gpt-4o-mini" />
-              <small class="hint">既支持用同一个多模态大模型全部处理，也支持「主文本模型 + 独立视觉模型」分离配置。</small>
-            </div>
-
-            <div class="field-actions">
-              <button class="btn primary" id="btnSaveAI"><svg><use href="#i-check"></use></svg>保存设置</button>
-              <button class="btn outline" id="btnTest"><svg><use href="#i-spark"></use></svg>测试连接</button>
-            </div>
-            <div class="test-result hidden" id="aiTestResult"></div>
-          </div>
-        </div>
-
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-head"><h3>扫描与忽略设置</h3></div>
-            <div class="field"><label>忽略的后缀（英文逗号分隔）</label>
-              <input type="text" id="setIgnoreExts" placeholder=".tmp,.lnk,.ini" />
-              <small class="hint">这些后缀的文件在扫描时会被直接跳过，避免把系统临时文件纳入整理。</small>
-            </div>
-            <div class="switch-row">
-              <div>
-                <div class="switch-name">扫描时自动跳过空文件（0 字节）</div>
-                <div class="switch-desc">避免把空占位文件纳入归档结果</div>
+              <div class="field" style="margin-top:12px">
+                <label>视觉模型名称（选填）</label>
+                <input type="text" id="setVisionModel" placeholder="留空则复用上方主模型，如 qwen-vl-plus / gpt-4o-mini" />
+                <small class="hint">既支持用同一个多模态大模型全部处理，也支持「主文本模型 + 独立视觉模型」分离配置。</small>
               </div>
-              <label class="switch"><input type="checkbox" id="chkSkipEmpty" /><span></span></label>
-            </div>
-            <div class="switch-row">
-              <div>
-                <div class="switch-name">重名文件自动追加序号</div>
-                <div class="switch-desc">关闭后，目标位置已存在同名文件时该文件将跳过并提示</div>
-              </div>
-              <label class="switch"><input type="checkbox" id="chkAutoRename" /><span></span></label>
-            </div>
-            <div class="field-actions"><button class="btn primary" id="btnSaveGeneral"><svg><use href="#i-check"></use></svg>保存</button></div>
-          </div>
 
-          <div class="card accent-card">
-            <div class="card-head"><h3>冷启动演示工具</h3></div>
-            <p class="muted">一键在指定目录生成约 10 个逼真的杂乱文件（课程 PDF、Word、PPT、图片，以及两个重复的实验报告），方便新用户快速体验和录制演示视频。</p>
-            <div class="field-actions">
-              <button class="btn primary" id="btnGenSample"><svg><use href="#i-spark"></use></svg>一键生成示例杂乱文件夹</button>
+              <div class="field-actions">
+                <button class="btn primary" id="btnSaveAI"><svg><use href="#i-check"></use></svg>保存设置</button>
+                <button class="btn outline" id="btnTest"><svg><use href="#i-spark"></use></svg>测试连接</button>
+              </div>
+              <div class="test-result hidden" id="aiTestResult"></div>
             </div>
-            <div class="data-dir-row">
-              <div class="hint data-path" id="dataDirHint"></div>
-              <button class="btn ghost sm" id="btnOpenDataDir"><svg><use href="#i-open"></use></svg>打开目录</button>
+
+            <div class="card accent-card">
+              <div class="card-head"><h3>冷启动演示工具</h3></div>
+              <p class="muted">一键在指定目录生成约 10 个逼真的杂乱文件（课程 PDF、Word、PPT、图片，以及两个重复的实验报告），方便新用户快速体验和录制演示视频。</p>
+              <div class="field-actions">
+                <button class="btn primary" id="btnGenSample"><svg><use href="#i-spark"></use></svg>一键生成示例杂乱文件夹</button>
+              </div>
+              <div class="data-dir-row">
+                <div class="hint data-path" id="dataDirHint"></div>
+                <button class="btn ghost sm" id="btnOpenDataDir"><svg><use href="#i-open"></use></svg>打开目录</button>
+              </div>
             </div>
           </div>
         </div>
@@ -367,7 +392,7 @@
   </div>
 
   <!-- 全局 Loading -->
-  <div class="loading hidden" id="loading">
+  <div class="loading hidden" id="loading" role="status" aria-live="polite">
     <div class="loading-box">
       <div class="spinner"></div>
       <div class="loading-text" id="loadingText">处理中…</div>
@@ -375,14 +400,14 @@
   </div>
 
   <!-- Toast -->
-  <div class="toast-wrap" id="toast"></div>
+  <div class="toast-wrap" id="toast" role="status" aria-live="polite"></div>
 
   <!-- 模态框 -->
-  <div class="modal-mask hidden" id="modal">
+  <div class="modal-mask hidden" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal">
       <div class="modal-head">
         <h3 id="modalTitle">提示</h3>
-        <button class="icon-btn" id="modalClose"><svg><use href="#i-close"></use></svg></button>
+        <button class="icon-btn" id="modalClose" aria-label="关闭"><svg><use href="#i-close"></use></svg></button>
       </div>
       <div class="modal-body" id="modalBody"></div>
       <div class="modal-foot" id="modalFoot"></div>

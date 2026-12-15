@@ -550,8 +550,8 @@ async function doExecute(selected) {
 function showResultModal(res) {
   const failed = (res.results || []).filter((r) => r.status !== 'moved');
   let html = `<div class="summary-grid">
-    <div class="summary-box"><div class="n" style="color:#047857">${res.moved}</div><div class="l">成功移动</div></div>
-    <div class="summary-box"><div class="n" style="color:#b91c1c">${res.failed}</div><div class="l">失败 / 跳过</div></div>
+    <div class="summary-box"><div class="n" style="color:var(--ok)">${res.moved}</div><div class="l">成功移动</div></div>
+    <div class="summary-box"><div class="n" style="color:var(--bad)">${res.failed}</div><div class="l">失败 / 跳过</div></div>
     <div class="summary-box"><div class="n">${res.total}</div><div class="l">总处理</div></div>
   </div>`;
   if (failed.length) {
@@ -872,7 +872,6 @@ function toggleVisionInput() {
   const inp = $('#setVisionModel');
   inp.disabled = !on;
   inp.style.opacity = on ? '1' : '.55';
-  inp.style.background = on ? '#fff' : '#f4f6fb';
 }
 
 function renderRules() {

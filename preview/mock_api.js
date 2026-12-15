@@ -28,7 +28,7 @@
     ['现场照片_扫描件.jpg', '.jpg', '1.8 MB', ''],
   ];
   const THUMB = 'data:image/svg+xml;utf8,' + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="68" height="52"><rect width="68" height="52" rx="6" fill="#eef2ff"/><rect x="8" y="10" width="52" height="32" rx="3" fill="#e0e7ff" stroke="#818cf8"/><text x="34" y="32" font-size="10" text-anchor="middle" fill="#4f46e5">IMG</text></svg>'
+    '<svg xmlns="http://www.w3.org/2000/svg" width="68" height="52"><rect width="68" height="52" fill="#e3eae4"/><rect x="8" y="10" width="52" height="32" fill="#f3eddf" stroke="#2f4c42"/><text x="34" y="32" font-size="10" text-anchor="middle" fill="#b5452d">IMG</text></svg>'
   );
   const scanFiles = FILES.map((f, i) => ({
     file_id: 'f' + (1000 + i),
@@ -113,7 +113,7 @@
       toggle_rule: () => p({ ok: true }),
       delete_rule: () => p({ ok: true }),
       list_rules: () => p({ ok: true, rules: [] }),
-      generate_samples: () => p({ ok: true, folder: 'C:\\Temp\\示例', created: 10, errors: [] }),
+      generate_samples: () => p({ ok: true, folder: 'C:\\Temp\\示例', created: FILES.map((f) => f[0]), errors: [] }),
       execute_archive: () => p({ ok: true, batch_id: 6, moved: 8, failed: 0, total: 8, results: [] }),
       rollback: () => p({ ok: true, restored: 8, failed: 0 }),
       delete_batch: () => p({ ok: true }),

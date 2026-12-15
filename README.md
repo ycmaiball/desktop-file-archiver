@@ -5,15 +5,28 @@
 
 一款完全离线可运行的本地桌面工具：扫描杂乱文件夹 → 读取文档正文摘要 → AI 给出分类 / 重命名 / 查重建议 → 人工确认后安全移动 → 全程入库、支持一键撤销。
 
+## 界面预览
+
+> 界面主题「个人档案室 · 纸质台账」：深松墨侧栏 + 米色档案纸 + 朱砂印章，全部图标为内联 SVG，不依赖任何在线 CDN。以下截图来自预览模式（示例数据）。
+
+<p align="center">
+  <img src="docs/screenshot-home.png" alt="首页 · 空状态引导" width="48%" />
+  <img src="docs/screenshot-scan.png" alt="扫描与 AI 归档预览" width="48%" />
+</p>
+<p align="center">
+  <img src="docs/screenshot-history.png" alt="历史与统计看板" width="48%" />
+  <img src="docs/screenshot-settings.png" alt="规则与设置" width="48%" />
+</p>
+
 ---
 
 ## ⬇️ 直接下载（Windows 用户）
 
 1. 打开本仓库的 [**Releases**](../../releases/latest) 页面；
-2. 下载 `desktop-file-archiver-v1.1.0.exe`（后续版本为 `desktop-file-archiver-*.exe`）；
+2. 下载 `desktop-file-archiver-v1.2.0.exe`（后续版本为 `desktop-file-archiver-*.exe`）；
 3. 双击运行即可，**无需安装 Python 或任何依赖**。
 
-> 单文件绿色版，约 26 MB。首次运行会在 exe 同目录生成 `data/` 文件夹保存数据库与日志；卸载直接删除 exe 与该文件夹即可。
+> 单文件绿色版，约 27 MB。首次运行会在 exe 同目录生成 `data/` 文件夹保存数据库与日志；卸载直接删除 exe 与该文件夹即可。
 > 若 Windows SmartScreen 提示未知发布者（未做代码签名），点「更多信息 → 仍要运行」。
 >
 > ⚠️ **请把 exe 放在纯英文路径的文件夹**（例如 `C:\Users\<用户名>\Downloads`）。程序界面基于 .NET Framework 的 WebView2 内核，路径含中文时 .NET 程序集加载会失败、导致无法启动。
@@ -44,10 +57,11 @@ desktop-file-archiver/
 ├── smoke_test.py        # 不依赖界面的端到端自检脚本
 ├── ui/
 │   ├── index.html       # 界面结构（左侧导航 + 右侧工作区，全内联 SVG 图标）
-│   ├── style.css        # 现代桌面端样式（零外网依赖）
+│   ├── style.css        # 「个人档案室 · 纸质台账」主题样式（零外网依赖）
 │   └── app.js           # 前端逻辑：调用 pywebview.api，渲染表格 / 图表 / 弹窗
 ├── preview/
 │   └── mock_api.js      # 仅供浏览器预览界面用的假后端（不参与打包）
+├── docs/                # README 界面截图
 └── data/                # 首次运行自动创建，存放 archiver.db 与 error.log
 ```
 
@@ -150,6 +164,14 @@ py build_exe.py          # 等价于对 archiver.spec 执行 PyInstaller，并�
 ---
 
 ## 七、更新日志
+
+### v1.2.0（2026-12-15）· 界面改版「个人档案室 · 纸质台账」
+
+- **全新视觉主题**：深松墨侧栏 + 米色档案纸 + 朱砂印章；宋体衬线标题、Georgia 数字、等宽路径字体；细结构线、小圆角与档案纸横线纹理。全部使用系统字体与内联 SVG，离线运行不受影响。
+- **首屏引导重做**：左侧为价值主张与「选择文件夹 / 生成示例」双入口，右侧为新绘卷宗、档案夹与朱砂「归」字印章插画；保留最近整理目录胶囊。
+- **细节一致性**：四个空状态、统计卡、图表、表格、模态框、Toast、Loading 与开关统一到新主题；设置页改为左右两列独立排布，消除卡片拉高产生的空白；最近目录与空状态文案同步调整。
+- **可访问性**：主文字对比度提升至 4.5:1 以上，补齐焦点可见样式、对话框与通知的 ARIA 标记，并支持 `prefers-reduced-motion`。
+- 功能、数据库与 Python 后端接口保持不变。
 
 ### v1.1.0（2026-12-06）· 第 3 轮迭代
 
