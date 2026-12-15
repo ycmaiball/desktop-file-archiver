@@ -119,7 +119,7 @@ py build_exe.py          # 等价于对 archiver.spec 执行 PyInstaller，并�
 > **为什么要 `build_exe.py` 而不是直接 `pyinstaller archiver.spec`？**
 > Python 3.10.0 自带的 `dis` 模块在分析 Pillow `Image.py` 的超大常量表时会抛 `IndexError: tuple index out of range`，导致 PyInstaller 分析阶段崩溃。`build_exe.py` 在调用 PyInstaller 前做了安全兜底补丁，只影响打包期静态分析，不影响应用运行。使用 Python 3.10.1+ 则无此问题，可直接执行 `pyinstaller archiver.spec`。
 
-> 本仓库已配置 GitHub Actions（`.github/workflows/release.yml`）：推送 `v*` 标签会自动在 Windows 上打包并把 exe 发布到 Releases，无需本地打包。
+> 本仓库已配置 GitHub Actions（`.github/workflows/release.yml`）：在 Actions 页面手动点「Run workflow」即可在 Windows 上打包并上传构建产物；在 tag 上运行时还会自动发布到 Releases，无需本地打包。
 
 > macOS 打包：`pyinstaller --noconfirm --clean --windowed --add-data "ui:ui" --name 桌面文件智能归档管家 main.py`，产物在 `dist/桌面文件智能归档管家.app`。
 
