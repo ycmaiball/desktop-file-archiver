@@ -2,6 +2,7 @@
 """应用入口：创建并启动 pywebview 桌面窗口。"""
 import logging
 import os
+import socket
 import sys
 import threading
 import traceback
@@ -45,6 +46,30 @@ def _thread_excepthook(args):
 
 
 threading.excepthook = _thread_excepthook
+
+
+# Chromium 禁止访问的端口（摘自 net/base/port_util.cc，含 6665-6669 等）。
+# pywebview 默认随机取端口，一旦落到这些端口，WebView2 会显示
+# 「无法访问此页面 ERR_UNSAFE_PORT」，所以这里由我们自己挑选安全端口。
+_CHROMIUM_UNSAFE_PORTS = {
+    1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79,
+    87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137,
+    139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532,
+    540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723,
+    2049, 3659, 4045, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697,
+    10080,
+}
+
+
+def _pick_http_port() -> int:
+    """挑一个空闲且 Chromium 允许访问的本地端口，供 pywebview 加载静态页面。"""
+    for _ in range(60):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        if port not in _CHROMIUM_UNSAFE_PORTS:
+            return port
+    raise RuntimeError("无法找到可用的本地端口")
 
 
 def _probe(window):
@@ -116,11 +141,12 @@ def main():
 
     # 优先使用 EdgeChromium 内核（现代 CSS/JS 支持最好），不可用时自动回退。
     try:
-        webview.start(_probe, window, debug=False, gui="edgechromium")
+        # 显式传入安全端口，避免随机端口命中 Chromium 禁用端口（ERR_UNSAFE_PORT）
+        webview.start(_probe, window, debug=False, gui="edgechromium", http_port=_pick_http_port())
     except Exception:
         logging.exception("edgechromium 启动失败，回退默认内核")
         try:
-            webview.start(_probe, window, debug=False)
+            webview.start(_probe, window, debug=False, http_port=_pick_http_port())
         except Exception:
             logging.exception("默认内核启动失败")
             raise
