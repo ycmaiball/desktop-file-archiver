@@ -44,7 +44,7 @@ function isLocalUrl(u) { return /localhost|127\.0\.0\.1|0\.0\.0\.0/i.test(u || '
 
 /* ---------------- Toast ---------------- */
 function toast(msg, type = 'success', ms = 2800) {
-  const icons = { success: 'i-check', error: 'i-close', warn: 'i-alert', info: 'i-spark' };
+  const icons = { success: 'i-check', error: 'i-close', warn: 'i-alert', info: 'i-info' };
   const el = document.createElement('div');
   el.className = 'toast ' + type;
   el.innerHTML = `<svg><use href="#${icons[type] || 'i-check'}"></use></svg><span></span>`;
@@ -122,7 +122,11 @@ function applyBootstrap(res) {
   renderAiStatus();
   renderSettings();
   renderRecentDirs();
-  if (res.data_dir) $('#dataDirHint').textContent = '数据库位置：' + res.data_dir;
+  if (res.data_dir) {
+    const dirHint = $('#dataDirHint');
+    dirHint.textContent = '数据库位置：' + res.data_dir;
+    dirHint.title = res.data_dir;
+  }
 }
 
 /* pywebview 注入 window.pywebview 的时机不确定（尤其打包后首帧更慢），

@@ -19,7 +19,12 @@
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8 8M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2L12 3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M6 8h12v3a6 6 0 0 1-12 0V8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 17v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5v-9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v5M12 8h.01" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 7l1.4 1.4L8 5.8M4 12l1.4 1.4L8 10.8M4 17l1.4 1.4L8 15.8M11 7h9M11 12h9M11 17h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l9 16H3L12 3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10v4M12 17h.01" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
@@ -55,7 +60,7 @@
       <div class="sidebar-foot">
         <div class="ai-status" id="aiStatus"><span class="dot"></span><span class="txt">检测中…</span></div>
         <div class="offline-tip" id="offlineTip">数据本地存储 · SQLite</div>
-        <div class="version"><span>个人标志性成果</span><b>v1.2.0</b></div>
+        <div class="version"><span>个人标志性成果</span><b>v1.2.1</b></div>
       </div>
     </aside>
 
@@ -85,7 +90,7 @@
                 <svg><use href="#i-folder"></use></svg>选择文件夹
               </button>
               <button class="btn outline lg" id="btnSampleStart">
-                <svg><use href="#i-spark"></use></svg>生成示例杂乱文件夹体验
+                <svg><use href="#i-box"></use></svg>生成测试文件夹
               </button>
             </div>
             <div class="recent-dirs hidden" id="recentDirs">
@@ -121,7 +126,6 @@
                 <rect x="250" y="56" width="60" height="60" rx="2" fill="none" stroke="#f8f0e0" stroke-width="1.4"/>
                 <text x="280" y="102" text-anchor="middle" font-family="'SimSun','Songti SC','Noto Serif SC',serif" font-size="42" font-weight="700" fill="#f8f0e0">归</text>
               </g>
-              <path d="M74 96l4 10 10 4-10 4-4 10-4-10-10-4 10-4z" fill="none" stroke="#b5452d" stroke-width="1.5"/>
             </svg>
           </div>
         </div>
@@ -131,9 +135,8 @@
           <!-- 自然语言整理指令（可选）：填写后由 AI 生成执行计划并过滤文件 -->
           <div class="agent-bar" id="agentBar">
             <div class="agent-head">
-              <svg><use href="#i-spark"></use></svg>
+              <svg><use href="#i-edit"></use></svg>
               <span>自定义整理指令（自然语言，可选）</span>
-              <span class="agent-badge">Agent 规划</span>
             </div>
             <textarea id="agentInput" rows="2" maxlength="500"
               placeholder="可选：输入特殊要求，例如“只整理最近7天的课件，重复实验报告只留最新版”"></textarea>
@@ -159,7 +162,7 @@
               </label>
               <button class="btn ghost sm" id="btnPickOther"><svg><use href="#i-folder"></use></svg>更换文件夹</button>
               <button class="btn ghost sm" id="btnRescan"><svg><use href="#i-refresh"></use></svg>重新扫描</button>
-              <button class="btn primary sm" id="btnAnalyze"><svg><use href="#i-spark"></use></svg>AI 智能分析</button>
+              <button class="btn primary sm" id="btnAnalyze"><svg><use href="#i-scan"></use></svg>AI 智能分析</button>
             </div>
           </div>
 
@@ -186,7 +189,7 @@
           <!-- AI 执行计划（仅在填写自然语言指令后显示） -->
           <div class="plan-card hidden" id="planCard">
             <div class="plan-head">
-              <div class="plan-title"><svg><use href="#i-spark"></use></svg><span>AI 执行计划</span></div>
+              <div class="plan-title"><svg><use href="#i-list"></use></svg><span>AI 执行计划</span></div>
               <span class="plan-count" id="planCount"></span>
             </div>
             <div class="plan-summary" id="planSummary"></div>
@@ -232,7 +235,7 @@
             <div><div class="stat-num" id="statBatches">0</div><div class="stat-label">归档批次</div></div>
           </div>
           <div class="stat-card">
-            <div class="stat-icon amber"><svg><use href="#i-spark"></use></svg></div>
+            <div class="stat-icon amber"><svg><use href="#i-copy"></use></svg></div>
             <div><div class="stat-num" id="statDup">0</div><div class="stat-label">识别重复文件</div></div>
           </div>
           <div class="stat-card">
@@ -294,21 +297,21 @@
             <div class="card">
               <div class="card-head"><h3>自定义归档规则</h3><span class="muted">优先级高于 AI 语义判断</span></div>
               <form class="rule-form" id="ruleForm">
-                <div class="field-row">
+                <div class="rule-grid">
                   <div class="field">
                     <label>匹配方式</label>
                     <select id="ruleType">
-                      <option value="keyword">文件名包含关键字</option>
-                      <option value="ext">扩展名精确匹配</option>
+                      <option value="keyword">按关键字</option>
+                      <option value="ext">按扩展名</option>
                     </select>
                   </div>
-                  <div class="field grow">
+                  <div class="field">
                     <label>关键字 / 扩展名</label>
-                    <input type="text" id="rulePattern" placeholder="如：发票  或  .pdf" />
+                    <input type="text" id="rulePattern" placeholder="发票 或 .pdf" />
                   </div>
                   <div class="field">
                     <label>归入目录</label>
-                    <input type="text" id="ruleTarget" placeholder="如：发票凭证" />
+                    <input type="text" id="ruleTarget" placeholder="发票凭证" />
                   </div>
                   <button class="btn primary" type="submit"><svg><use href="#i-plus"></use></svg>添加</button>
                 </div>
@@ -369,16 +372,16 @@
 
               <div class="field-actions">
                 <button class="btn primary" id="btnSaveAI"><svg><use href="#i-check"></use></svg>保存设置</button>
-                <button class="btn outline" id="btnTest"><svg><use href="#i-spark"></use></svg>测试连接</button>
+                <button class="btn outline" id="btnTest"><svg><use href="#i-plug"></use></svg>测试连接</button>
               </div>
               <div class="test-result hidden" id="aiTestResult"></div>
             </div>
 
             <div class="card accent-card">
-              <div class="card-head"><h3>冷启动演示工具</h3></div>
+              <div class="card-head"><h3>体验沙盒与数据目录</h3></div>
               <p class="muted">一键在指定目录生成约 10 个逼真的杂乱文件（课程 PDF、Word、PPT、图片，以及两个重复的实验报告），方便新用户快速体验和录制演示视频。</p>
               <div class="field-actions">
-                <button class="btn primary" id="btnGenSample"><svg><use href="#i-spark"></use></svg>一键生成示例杂乱文件夹</button>
+                <button class="btn primary" id="btnGenSample"><svg><use href="#i-box"></use></svg>生成测试文件夹</button>
               </div>
               <div class="data-dir-row">
                 <div class="hint data-path" id="dataDirHint"></div>
