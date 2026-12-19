@@ -8,6 +8,17 @@
 import os
 
 
+def _unique_path(path: str) -> str:
+    """目标已存在时追加序号，避免覆盖用户目录中已有的同名文件。"""
+    if not os.path.exists(path):
+        return path
+    stem, ext = os.path.splitext(path)
+    i = 1
+    while os.path.exists(f"{stem}({i}){ext}"):
+        i += 1
+    return f"{stem}({i}){ext}"
+
+
 def _write_pdf(path: str, title: str, paragraphs: list) -> bool:
     """优先用 reportlab 生成可解析的中文 PDF，失败则退化为内置最小 PDF。"""
     try:
@@ -267,9 +278,14 @@ def generate_sample_folder(folder: str) -> dict:
         else:
             errors.append(f"{name}: {err or '生成失败'}")
 
+    def build(name, writer):
+        """按实际写入路径记录结果；同名文件自动避让，不静默覆盖。"""
+        path = _unique_path(os.path.join(folder, name))
+        record(os.path.basename(path), writer(path))
+
     # 1. 课程 PDF
-    record("课程《数据结构》第3章_树与二叉树.pdf", _write_pdf(
-        os.path.join(folder, "课程《数据结构》第3章_树与二叉树.pdf"),
+    build("课程《数据结构》第3章_树与二叉树.pdf", lambda p: _write_pdf(
+        p,
         "数据结构 第三章：树与二叉树",
         [
             "本章介绍树的基本概念、二叉树的定义与性质，以及二叉搜索树的插入、查找、删除操作。",
@@ -286,18 +302,18 @@ def generate_sample_folder(folder: str) -> dict:
         "实验内容：遍历目录、读取文档摘要、按类别移动文件并记录日志。",
         "实验结论：程序运行稳定，能够正确分类并支持撤销回滚。",
     ]
-    record("实验报告.docx", _write_docx(
-        os.path.join(folder, "实验报告.docx"), "实验报告", report_paras,
+    build("实验报告.docx", lambda p: _write_docx(
+        p, "实验报告", report_paras,
         table_rows=[("姓名", "同学"), ("学号", "20230001"), ("成绩", "")],
     ))
-    record("实验报告_终版(1).docx", _write_docx(
-        os.path.join(folder, "实验报告_终版(1).docx"), "实验报告（终版）", report_paras,
+    build("实验报告_终版(1).docx", lambda p: _write_docx(
+        p, "实验报告（终版）", report_paras,
         table_rows=[("姓名", "同学"), ("学号", "20230001"), ("成绩", "优秀")],
     ))
 
     # 4. 项目汇报 PPT
-    record("项目结项汇报.pptx", _write_pptx(
-        os.path.join(folder, "项目结项汇报.pptx"), "桌面文件智能归档管家",
+    build("项目结项汇报.pptx", lambda p: _write_pptx(
+        p, "桌面文件智能归档管家",
         [
             ("项目背景", ["信息课程个人标志性成果", "解决桌面文件杂乱、难以归类的问题", "结合 AI 实现智能分类"]),
             ("核心功能", ["目录扫描与 AI 归档预览", "安全移动与一键回滚", "历史统计与规则设置"]),
@@ -306,8 +322,8 @@ def generate_sample_folder(folder: str) -> dict:
     ))
 
     # 5. 会议纪要 TXT
-    record("会议纪要_20240315.txt", _write_text(
-        os.path.join(folder, "会议纪要_20240315.txt"),
+    build("会议纪要_20240315.txt", lambda p: _write_text(
+        p,
         "项目周会纪要\n时间：2024-03-15 14:00\n"
         "议题：确定文件归档工具的需求范围。\n"
         "结论：第一期先实现目录扫描、AI 分类、批量移动与撤销；"
@@ -315,21 +331,21 @@ def generate_sample_folder(folder: str) -> dict:
     ))
 
     # 6. 新建文本文档 (2)（命名混乱）
-    record("新建文本文档 (2).txt", _write_text(
-        os.path.join(folder, "新建文本文档 (2).txt"),
+    build("新建文本文档 (2).txt", lambda p: _write_text(
+        p,
         "随手记录：\n1. 周三前提交课程设计初稿\n2. 打印实验报告两份\n"
         "3. 联系老师确认答辩时间\n4. 整理桌面文件，别再用‘新建文件夹’了。\n",
     ))
 
     # 7. 采购清单 Markdown
-    record("采购清单.md", _write_text(
-        os.path.join(folder, "采购清单.md"),
+    build("采购清单.md", lambda p: _write_text(
+        p,
         "# 采购清单\n\n- U 盘 64G × 1\n- 打印纸 A4 × 2 包\n- 白板笔（黑/蓝）各 3 支\n- 文件夹 20 个\n\n预算合计约 200 元。\n",
     ))
 
     # 8. 需求说明书 Word
-    record("需求说明书V2.docx", _write_docx(
-        os.path.join(folder, "需求说明书V2.docx"), "需求说明书 V2",
+    build("需求说明书V2.docx", lambda p: _write_docx(
+        p, "需求说明书 V2",
         [
             "一、项目目标：帮助用户在本地快速整理杂乱文件并支持安全回滚。",
             "二、功能需求：目录扫描、AI 智能分类、批量归档、撤销、历史检索、统计看板。",
@@ -339,11 +355,7 @@ def generate_sample_folder(folder: str) -> dict:
 
     # 9、10. 两张「多模态演示」图片：课堂 PPT 截图 + 报销发票
     #       （开启视觉识别后，模型能读懂图片内容并给出精准归档建议）
-    record("课堂PPT截图_数智编程_第3章.png", _write_ppt_screenshot(
-        os.path.join(folder, "课堂PPT截图_数智编程_第3章.png"),
-    ))
-    record("报销发票_2024年3月.png", _write_invoice_image(
-        os.path.join(folder, "报销发票_2024年3月.png"),
-    ))
+    build("课堂PPT截图_数智编程_第3章.png", lambda p: _write_ppt_screenshot(p))
+    build("报销发票_2024年3月.png", lambda p: _write_invoice_image(p))
 
     return {"ok": True, "folder": folder, "created": created, "errors": errors}

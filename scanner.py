@@ -205,24 +205,34 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
         "ok": True,
         "folder": 目录绝对路径,
         "files": [ {file_id, name, path, ext, size, size_text, mtime, summary} ],
-        "skipped": {"hidden": n, "ignored": n, "too_large": n, "dirs": n, "empty": n}
+        "skipped": {"hidden": n, "ignored": n, "too_large": n, "dirs": n, "empty": n, "unreadable": n}
       }
     skip_empty=True 时，0 字节的空文件会被计入 skipped["empty"] 并跳过。
     """
     ignore_exts = ignore_exts or []
-    ignore_set = {e.strip().lower() for e in ignore_exts if e and e.strip()}
+    ignore_set = set()
+    for e in ignore_exts:
+        token = (e or "").strip().lower()
+        if token:
+            if not token.startswith("."):
+                token = "." + token  # 兼容用户填写 tmp 而不是 .tmp
+            ignore_set.add(token)
     folder = os.path.abspath(folder)
 
     if not os.path.isdir(folder):
         return {"ok": False, "error": "目录不存在或不是文件夹", "folder": folder, "files": [], "skipped": {}}
 
     files = []
-    skipped = {"hidden": 0, "ignored": 0, "too_large": 0, "dirs": 0, "empty": 0}
+    skipped = {"hidden": 0, "ignored": 0, "too_large": 0, "dirs": 0, "empty": 0, "unreadable": 0}
+    root_error = []
 
-    def handle_dir(current):
+    def handle_dir(current, is_root=False):
         try:
             entries = list(os.scandir(current))
-        except (PermissionError, OSError):
+        except (PermissionError, OSError) as e:
+            skipped["unreadable"] += 1
+            if is_root:
+                root_error.append(str(e))
             return
         for entry in entries:
             try:
@@ -267,10 +277,13 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
                     record["thumb"] = make_thumbnail_data_url(entry.path)
                 files.append(record)
             except (PermissionError, OSError):
-                skipped["hidden"] += 1
+                skipped["unreadable"] += 1
                 continue
 
-    handle_dir(folder)
+    handle_dir(folder, True)
+    if root_error:
+        return {"ok": False, "error": f"无法读取目录：{root_error[0]}",
+                "folder": folder, "files": [], "skipped": skipped}
     files.sort(key=lambda x: x["name"].lower())
     return {"ok": True, "folder": folder, "files": files, "skipped": skipped}
 

@@ -74,6 +74,7 @@ body {
 .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; flex: 0 0 auto; }
 .hidden { display: none !important; }
+[hidden] { display: none !important; }
 .muted { color: var(--muted); font-weight: 400; font-size: 12.5px; }
 :focus-visible { outline: 2px solid var(--cinnabar); outline-offset: 2px; }
 
@@ -272,6 +273,9 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
 .settings-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
 .settings-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 .settings-col > .card { margin-bottom: 0; }
+.folder-card, .privacy-card { margin-top: 18px; margin-bottom: 0; }
+.privacy-card p + p { margin-top: 8px; }
+.privacy-card .muted { line-height: 1.85; }
 
 /* ---------- 空状态 ---------- */
 .empty-state { text-align: center; padding: 46px 20px; }
@@ -473,7 +477,10 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
 .flag.ok { background: var(--ok-soft); color: var(--ok); border-color: #c5dbd0; }
 .flag.vision { background: #ebe8e1; color: #4f5a52; border-color: #d4cdbc; }
 .flag.ignore { background: #f1efe9; color: #6f6858; border-color: #dcd5c4; }
+.flag.fail { background: var(--bad-soft); color: var(--bad); border-color: #e9c4ba; }
 .data-table tbody tr.ignored td { opacity: .55; }
+.data-table tbody tr.row-failed { background: rgba(181, 69, 45, .065); }
+.fail-reason { color: var(--bad); font-size: 11.5px; font-weight: 600; line-height: 1.5; margin-bottom: 3px; }
 .table-foot {
   display: flex; align-items: center; justify-content: space-between;
   padding: 12px 18px; border-top: 1px solid var(--line); background: #f7f2e7;
@@ -596,7 +603,7 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
 .field .hint, .hint { font-size: 11.3px; color: var(--muted); line-height: 1.7; word-break: break-all; }
 .rule-grid {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
   align-items: end;
 }
@@ -604,6 +611,7 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
 .rule-grid .field label { white-space: nowrap; }
 .rule-grid input, .rule-grid select { height: 36px; padding: 0 10px; font-size: 12.5px; }
 .rule-grid .btn { height: 36px; padding: 0 12px; margin-bottom: 0; }
+.rule-actions { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; justify-self: end; }
 .rule-form { margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px dashed var(--line); }
 .field-actions { display: flex; gap: 10px; margin-top: 6px; flex-wrap: wrap; }
 .input-with-btn { display: flex; gap: 8px; }
@@ -611,6 +619,7 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
 .test-result { margin-top: 14px; padding: 10px 13px; border-radius: 2px; font-size: 12.5px; border: 1px solid transparent; }
 .test-result.ok { background: var(--ok-soft); color: var(--ok); border-color: #c5dbd0; }
 .test-result.err { background: var(--bad-soft); color: var(--bad); border-color: #e9c4ba; }
+.ai-privacy { display: block; margin-top: 12px; }
 
 /* ---------- 规则列表 ---------- */
 .rule-list { display: flex; flex-direction: column; }
@@ -630,6 +639,27 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
 .rule-arrow { color: var(--cinnabar); margin: 0 3px; }
 .rule-empty { color: var(--muted); font-size: 12.5px; padding: 16px; text-align: center; background: var(--paper-2); border: 1px dashed var(--line); border-radius: 2px; }
 
+/* ---------- 已管理目录 ---------- */
+.folder-list { display: flex; flex-direction: column; }
+.folder-item {
+  display: flex; align-items: center; gap: 12px; padding: 11px 4px;
+  border-bottom: 1px solid var(--line-2);
+}
+.folder-item:last-child { border-bottom: 0; }
+.folder-icon {
+  width: 32px; height: 32px; flex: 0 0 auto; display: grid; place-items: center;
+  border: 1px solid var(--line); background: var(--paper-2); border-radius: 2px; color: var(--pine);
+}
+.folder-icon svg { width: 17px; height: 17px; }
+.folder-info { flex: 1; min-width: 0; }
+.folder-name { font-size: 13px; font-weight: 600; color: var(--ink); }
+.folder-fullpath {
+  font-family: var(--font-mono); font-size: 10.8px; color: var(--muted); margin-top: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.folder-meta-text { font-size: 10.5px; color: var(--faint); margin-top: 2px; }
+.folder-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+
 /* 开关 */
 .switch { position: relative; width: 38px; height: 20px; flex: 0 0 auto; display: inline-block; }
 .switch input { opacity: 0; width: 0; height: 0; }
@@ -647,7 +677,7 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
 .icon-btn:hover { background: var(--paper-2); color: var(--ink); }
 
 /* ---------- Loading ---------- */
-.loading { position: fixed; inset: 0; background: rgba(22, 35, 30, .52); backdrop-filter: blur(2px); display: grid; place-items: center; z-index: 100; }
+.loading { position: fixed; inset: 0; background: rgba(22, 35, 30, .52); backdrop-filter: blur(2px); display: grid; place-items: center; z-index: 300; }
 .loading-box {
   background: var(--panel); border: 1px solid var(--line); border-top: 2px solid var(--cinnabar);
   padding: 26px 36px; border-radius: 3px; display: flex; flex-direction: column; align-items: center; gap: 14px;
@@ -658,7 +688,7 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
 .loading-text { font-size: 13px; color: var(--ink-2); letter-spacing: .02em; }
 
 /* ---------- Toast ---------- */
-.toast-wrap { position: fixed; top: 18px; right: 22px; display: flex; flex-direction: column; gap: 10px; z-index: 200; }
+.toast-wrap { position: fixed; top: 18px; right: 22px; display: flex; flex-direction: column; gap: 10px; z-index: 400; }
 .toast {
   display: flex; align-items: center; gap: 10px;
   background: #1b2420; color: #f0ecdf;
@@ -729,7 +759,7 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
   .empty-state.hero { padding: 36px 36px 32px; grid-template-columns: minmax(0, 1fr) 300px; }
   .empty-state.hero h2 { font-size: 36px; }
   .rule-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .rule-grid .btn { grid-column: 2; justify-self: start; }
+  .rule-actions { grid-column: 2; justify-self: start; }
 }
 @media (max-width: 1040px) {
   .empty-state.hero { grid-template-columns: 1fr; }

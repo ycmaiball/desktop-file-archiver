@@ -17,6 +17,19 @@ import sys
 import base64
 import tempfile
 
+# Windows 控制台默认 GBK，统一成 UTF-8 避免中文测试项显示乱码
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+# 与 smoke_test 一样使用独立测试数据库，避免动到用户真实数据
+TEST_DB = os.path.join(tempfile.gettempdir(), "archiver_agent_vision_test.db")
+if os.path.exists(TEST_DB):
+    os.remove(TEST_DB)
+os.environ["ARCHIVER_DB"] = TEST_DB
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ai_client
@@ -147,6 +160,11 @@ def main():
     st2 = db.get_settings()
     check("视觉配置可持久化", st2.get("vision_enabled") == "1" and st2.get("vision_model") == "qwen-vl-plus")
     db.save_settings({"vision_enabled": "0", "vision_model": ""})  # 还原
+
+    try:
+        os.remove(TEST_DB)
+    except OSError:
+        pass
 
     print("\n" + "=" * 60)
     print(f"第 3 轮迭代自检全部通过 OK —— 共 {ok_count} 项检查")

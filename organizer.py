@@ -75,9 +75,13 @@ def ensure_unique_path(dest: str) -> str:
 
 
 def _within(base: str, path: str) -> bool:
-    base = os.path.abspath(base)
-    path = os.path.abspath(path)
-    return os.path.commonpath([base, path]) == base
+    """判断路径是否位于 base 内（解析符号链接并忽略 Windows 大小写差异）。"""
+    try:
+        base = os.path.normcase(os.path.realpath(os.path.abspath(base)))
+        path = os.path.normcase(os.path.realpath(os.path.abspath(path)))
+        return os.path.commonpath([base, path]) == base
+    except (OSError, ValueError):
+        return False
 
 
 def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
@@ -98,6 +102,14 @@ def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
     for it in items:
         orig = os.path.abspath(it["path"])
         target_folder = it.get("target_folder", "待人工确认")
+        if not _within(folder_path, orig):
+            msg = "源文件不在所选整理目录内，已拦截"
+            db.add_operation(batch_id, orig, "", target_folder, it.get("ai_reason", ""),
+                             it.get("is_duplicate", 0), it.get("duplicate_group", ""),
+                             "failed", msg)
+            results.append({"original_path": orig, "new_path": "", "status": "failed", "error": msg})
+            failed += 1
+            continue
         try:
             rel = safe_rel_folder(target_folder)
             dest_dir = os.path.join(folder_path, rel)
@@ -111,11 +123,12 @@ def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
             failed += 1
             continue
 
-        if not os.path.exists(orig):
+        if not os.path.isfile(orig):
+            msg = "源文件不存在" if not os.path.exists(orig) else "源路径不是文件，已跳过"
             db.add_operation(batch_id, orig, "", target_folder, it.get("ai_reason", ""),
                              it.get("is_duplicate", 0), it.get("duplicate_group", ""),
-                             "failed", "源文件不存在")
-            results.append({"original_path": orig, "new_path": "", "status": "failed", "error": "源文件不存在"})
+                             "failed", msg)
+            results.append({"original_path": orig, "new_path": "", "status": "failed", "error": msg})
             failed += 1
             continue
 
@@ -127,6 +140,8 @@ def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
                 if not auto_rename:
                     raise FileExistsError("目标位置已存在同名文件（已关闭自动追加序号）")
                 dest = ensure_unique_path(dest)
+            if os.path.normcase(os.path.realpath(dest)) == os.path.normcase(os.path.realpath(orig)):
+                raise FileExistsError("目标位置与源文件相同，已跳过")
             shutil.move(orig, dest)
 
             db.add_operation(batch_id, orig, dest, rel, it.get("ai_reason", ""),
@@ -177,7 +192,9 @@ def rollback_batch(batch_id: int) -> dict:
         db.finish_batch(batch_id, batch["success_count"], "rolled_back")
         return {"ok": True, "restored": 0, "failed": 0, "remaining": 0, "message": "该批次没有可撤销的文件"}
 
-    folder_root = os.path.dirname(os.path.abspath(ops[0]["original_path"])) if ops else ""
+    folder_root = os.path.abspath(
+        batch.get("folder_path") or (os.path.dirname(os.path.abspath(ops[0]["original_path"])) if ops else "")
+    )
     restored = failed = 0
     touched_dirs = set()
 
@@ -197,7 +214,14 @@ def rollback_batch(batch_id: int) -> dict:
                 continue
             shutil.move(new_path, original)
             db.update_operation_status(op["id"], "rolled_back", "")
-            touched_dirs.add(os.path.dirname(new_path))
+            # 记录新路径的所有祖先目录，回滚后自底向上清理空目录
+            d = os.path.dirname(os.path.abspath(new_path))
+            while d and _within(folder_root, d) and os.path.normcase(d) != os.path.normcase(folder_root):
+                touched_dirs.add(d)
+                parent = os.path.dirname(d)
+                if parent == d:
+                    break
+                d = parent
             restored += 1
         except PermissionError:
             db.update_operation_status(op["id"], "moved", "文件被占用或无权限，恢复失败")

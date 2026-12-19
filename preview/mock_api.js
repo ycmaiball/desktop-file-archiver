@@ -52,23 +52,32 @@
     { id: 4, created_at: '2026-11-29 16:05:12', folder_path: 'C:\\Users\\ycm\\Downloads', folder_alias: '下载目录', total_files: 12, moved_count: 11, status: 'applied' },
     { id: 3, created_at: '2026-11-28 09:40:07', folder_path: 'D:\\课程资料', folder_alias: '课程资料', total_files: 6, moved_count: 6, status: 'rolled_back' },
   ];
+  const ruleStore = [
+    { id: 1, pattern: '发票', match_type: 'keyword', target_folder: '发票凭证', enabled: 1 },
+  ];
+  const folderStore = [
+    { id: 3, path: 'D:\\演示\\杂乱文件夹', alias: '演示资料', last_scanned_at: '2026-12-01 10:22' },
+    { id: 2, path: 'C:\\Users\\ycm\\Downloads', alias: '下载目录', last_scanned_at: '2026-11-29 16:05' },
+    { id: 1, path: 'D:\\课程资料', alias: '课程资料', last_scanned_at: '2026-11-28 09:40' },
+  ];
+  const mockSettings = {
+    api_base_url: 'https://api.openai.com/v1', api_key: 'sk-preview-demo', model_name: 'gpt-4o-mini',
+    ignore_exts: '.tmp,.lnk,.ini', recursive: '0', skip_empty: '0', auto_rename: '1',
+    vision_enabled: '1', vision_model: '',
+  };
   const p = (v) => Promise.resolve(v);
   window.pywebview = {
     api: {
       get_bootstrap: () => p({
         ok: true,
-        settings: { api_base_url: 'https://api.openai.com/v1', api_key: 'sk-preview-demo', model_name: 'gpt-4o-mini', ignore_exts: '.tmp,.lnk,.ini', recursive: '0', skip_empty: '0', auto_rename: '1', vision_enabled: '1', vision_model: '' },
-        rules: [{ id: 1, pattern: '发票', match_type: 'keyword', target_folder: '发票凭证', enabled: 1 }],
+        settings: { ...mockSettings },
+        rules: ruleStore.slice(),
         stats: STATS,
-        folders: [
-          { id: 3, path: 'D:\\演示\\杂乱文件夹', alias: '演示资料', last_scanned_at: '2026-12-01 10:22' },
-          { id: 2, path: 'C:\\Users\\ycm\\Downloads', alias: '下载目录', last_scanned_at: '2026-11-29 16:05' },
-          { id: 1, path: 'D:\\课程资料', alias: '课程资料', last_scanned_at: '2026-11-28 09:40' },
-        ],
+        folders: folderStore.slice(),
         data_dir: 'C:\\Users\\ycm\\AppData\\Local\\DesktopFileArchiver\\data',
       }),
       choose_folder: () => p({ ok: true, path: 'D:\\演示\\杂乱文件夹' }),
-      scan: () => p({ ok: true, folder: 'D:\\演示\\杂乱文件夹', folder_id: 1, files: scanFiles, skipped: { hidden: 2, ignored: 1 } }),
+      scan: () => p({ ok: true, folder: 'D:\\演示\\杂乱文件夹', folder_id: 3, files: scanFiles, skipped: { hidden: 2, ignored: 1 } }),
       local_analyze: () => p({ ok: true, items: items }),
       analyze: (folder, folderId, files, instruction) => {
         const hasInstr = !!(instruction && String(instruction).trim());
@@ -107,14 +116,58 @@
         return p({ ok: true, results: rows, keyword: k });
       },
       open_data_dir: () => p({ ok: true, path: 'C:\\Users\\ycm\\AppData\\Local\\DesktopFileArchiver\\data' }),
-      save_settings: () => p({ ok: true }),
-      test_connection: () => p({ ok: false, error: '预览模式：未配置真实 API Key' }),
-      add_rule: () => p({ ok: true, id: 2 }),
-      toggle_rule: () => p({ ok: true }),
-      delete_rule: () => p({ ok: true }),
-      list_rules: () => p({ ok: true, rules: [] }),
+      save_settings: (data) => {
+        Object.assign(mockSettings, data || {});
+        return p({ ok: true, settings: { ...mockSettings } });
+      },
+      test_connection: () => p({ ok: false, message: '预览模式：未配置真实 API Key' }),
+      add_rule: (pattern, matchType, targetFolder) => {
+        const id = Math.max(0, ...ruleStore.map((r) => r.id)) + 1;
+        ruleStore.unshift({ id, pattern, match_type: matchType, target_folder: targetFolder, enabled: 1 });
+        return p({ ok: true, id });
+      },
+      update_rule: (id, pattern, matchType, targetFolder) => {
+        const rule = ruleStore.find((r) => r.id === Number(id));
+        if (!rule) return p({ ok: false, error: '规则不存在或已被删除' });
+        Object.assign(rule, { pattern, match_type: matchType, target_folder: targetFolder });
+        return p({ ok: true, rule: { ...rule } });
+      },
+      toggle_rule: (id, enabled) => {
+        const rule = ruleStore.find((r) => r.id === Number(id));
+        if (rule) rule.enabled = enabled ? 1 : 0;
+        return p({ ok: true });
+      },
+      delete_rule: (id) => {
+        const idx = ruleStore.findIndex((r) => r.id === Number(id));
+        if (idx >= 0) ruleStore.splice(idx, 1);
+        return p({ ok: true });
+      },
+      list_rules: () => p({ ok: true, rules: ruleStore.slice() }),
+      list_folders: () => p({ ok: true, folders: folderStore.slice() }),
+      update_folder: (id, alias) => {
+        const folder = folderStore.find((f) => f.id === Number(id));
+        if (!folder) return p({ ok: false, error: '目录记录不存在' });
+        folder.alias = alias || folder.path;
+        return p({ ok: true, folder: { ...folder } });
+      },
+      delete_folder: (id) => {
+        const idx = folderStore.findIndex((f) => f.id === Number(id));
+        if (idx < 0) return p({ ok: false, error: '目录记录不存在' });
+        folderStore.splice(idx, 1);
+        return p({ ok: true, deleted_batches: 0 });
+      },
       generate_samples: () => p({ ok: true, folder: 'C:\\Temp\\示例', created: FILES.map((f) => f[0]), errors: [] }),
-      execute_archive: () => p({ ok: true, batch_id: 6, moved: 8, failed: 0, total: 8, results: [] }),
+      execute_archive: (folderId, folderPath, selected) => {
+        const list = Array.isArray(selected) ? selected : [];
+        const results = list.map((it) => {
+          if (String(it.path || '').indexOf('现场照片') >= 0) {
+            return { original_path: it.path, new_path: '', status: 'failed', error: '文件正在被其他程序占用或无权限，已跳过' };
+          }
+          return { original_path: it.path, new_path: folderPath + '\\' + it.target_folder + '\\' + it.new_filename, status: 'moved', error: '' };
+        });
+        const failed = results.filter((r) => r.status === 'failed').length;
+        return p({ ok: true, batch_id: 6, moved: list.length - failed, failed, total: list.length, results });
+      },
       rollback: () => p({ ok: true, restored: 8, failed: 0 }),
       delete_batch: () => p({ ok: true }),
       open_file: () => p({ ok: true }),

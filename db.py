@@ -129,9 +129,10 @@ def upsert_folder(path: str, alias: str = "") -> dict:
     with _lock, get_conn() as conn:
         row = conn.execute("SELECT * FROM folders WHERE path = ?", (path,)).fetchone()
         if row:
+            # 已有记录只刷新扫描时间，保留用户自定义的别名（别名由设置页单独维护）
             conn.execute(
-                "UPDATE folders SET last_scanned_at = ?, alias = COALESCE(NULLIF(?, ''), alias) WHERE id = ?",
-                (ts, alias, row["id"]),
+                "UPDATE folders SET last_scanned_at = ? WHERE id = ?",
+                (ts, row["id"]),
             )
             fid = row["id"]
         else:
@@ -148,6 +149,40 @@ def list_folders() -> list:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM folders ORDER BY id DESC").fetchall()
         return [_row_to_dict(r) for r in rows]
+
+
+def get_folder(folder_id: int) -> dict:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM folders WHERE id = ?", (int(folder_id),)).fetchone()
+        return _row_to_dict(row)
+
+
+def update_folder_alias(folder_id: int, alias: str) -> dict:
+    """修改目录显示别名（只改数据库，不改磁盘目录名）。"""
+    with _lock, get_conn() as conn:
+        row = conn.execute("SELECT * FROM folders WHERE id = ?", (int(folder_id),)).fetchone()
+        if not row:
+            return None
+        conn.execute("UPDATE folders SET alias = ? WHERE id = ?", (alias or "", int(folder_id)))
+        row = conn.execute("SELECT * FROM folders WHERE id = ?", (int(folder_id),)).fetchone()
+        return _row_to_dict(row)
+
+
+def delete_folder(folder_id: int) -> dict:
+    """删除目录记录，并清理其批次与操作明细（不触碰磁盘文件）。"""
+    with _lock, get_conn() as conn:
+        row = conn.execute("SELECT * FROM folders WHERE id = ?", (int(folder_id),)).fetchone()
+        if not row:
+            return None
+        batch_ids = [r["id"] for r in conn.execute(
+            "SELECT id FROM archive_batches WHERE folder_id = ?", (int(folder_id),)
+        ).fetchall()]
+        if batch_ids:
+            placeholders = ",".join("?" for _ in batch_ids)
+            conn.execute(f"DELETE FROM file_operations WHERE batch_id IN ({placeholders})", batch_ids)
+            conn.execute("DELETE FROM archive_batches WHERE folder_id = ?", (int(folder_id),))
+        conn.execute("DELETE FROM folders WHERE id = ?", (int(folder_id),))
+        return {"folder": _row_to_dict(row), "deleted_batches": len(batch_ids)}
 
 
 # --------------------------------------------------------------------------
@@ -194,6 +229,22 @@ def add_rule(pattern: str, match_type: str, target_folder: str, enabled: int = 1
 def set_rule_enabled(rule_id: int, enabled: int) -> None:
     with _lock, get_conn() as conn:
         conn.execute("UPDATE custom_rules SET enabled = ? WHERE id = ?", (1 if enabled else 0, rule_id))
+
+
+def update_rule(rule_id: int, pattern: str, match_type: str, target_folder: str,
+                enabled: int = None) -> dict:
+    """编辑规则；未传 enabled 时保留原有启用状态。"""
+    with _lock, get_conn() as conn:
+        row = conn.execute("SELECT * FROM custom_rules WHERE id = ?", (int(rule_id),)).fetchone()
+        if not row:
+            return None
+        new_enabled = row["enabled"] if enabled is None else (1 if enabled else 0)
+        conn.execute(
+            "UPDATE custom_rules SET pattern = ?, match_type = ?, target_folder = ?, enabled = ? WHERE id = ?",
+            (pattern, match_type, target_folder, new_enabled, int(rule_id)),
+        )
+        row = conn.execute("SELECT * FROM custom_rules WHERE id = ?", (int(rule_id),)).fetchone()
+        return _row_to_dict(row)
 
 
 def delete_rule(rule_id: int) -> None:

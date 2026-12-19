@@ -62,6 +62,18 @@ def main():
     settings = db.get_settings()
     check("数据库初始化并可读取默认配置", "api_base_url" in settings and "ignore_exts" in settings)
 
+    # 规则表 CRUD（新增 / 编辑 / 启停 / 删除）
+    main_rule = db.add_rule("发票", "keyword", "发票凭证", 1)
+    edited_rule = db.update_rule(main_rule["id"], "发票", "keyword", "发票凭证")
+    check("规则新增/编辑", bool(edited_rule) and edited_rule["target_folder"] == "发票凭证")
+    db.set_rule_enabled(main_rule["id"], 0)
+    preserved = db.update_rule(main_rule["id"], "发票", "keyword", "发票凭证")
+    check("编辑规则时保留启用状态", preserved["enabled"] == 0)
+    db.set_rule_enabled(main_rule["id"], 1)
+    temp_rule = db.add_rule("临时关键字", "keyword", "临时目录", 1)
+    db.delete_rule(temp_rule["id"])
+    check("规则可删除", all(r["id"] != temp_rule["id"] for r in db.list_rules()))
+
     workdir = tempfile.mkdtemp(prefix="archiver_demo_")
     print(f"临时工作目录: {workdir}")
 
@@ -85,8 +97,6 @@ def main():
         check("损坏 PDF 降级为空摘要不崩溃", summaries.get("损坏文件.pdf", "") == "")
 
         # 4. 本地规则建议 + 重复识别
-        rules = []
-        db.add_rule("发票", "keyword", "发票凭证", 1)
         rules = db.list_rules()
         sug = ai_client.local_suggestion(scan["files"], rules)
         check("本地规则生成建议", sug["ok"] and len(sug["items"]) == len(scan["files"]))
@@ -97,6 +107,9 @@ def main():
 
         # 5. 执行归档
         folder_row = db.upsert_folder(workdir, "示例目录")
+        renamed = db.update_folder_alias(folder_row["id"], "我的归档目录")
+        rescanned = db.upsert_folder(workdir, "扫描时传入的别名")
+        check("目录别名可编辑且重新扫描不覆盖", renamed["alias"] == "我的归档目录" and rescanned["alias"] == "我的归档目录")
         items = []
         for f, it in zip(scan["files"], sug["items"]):
             items.append({
@@ -141,6 +154,119 @@ def main():
         )
         check("JSON 容错解析（代码块+多余文字）", len(parsed["items"]) == 1)
 
+        # 7.5 重复生成示例文件：同名文件必须避让，不能静默覆盖
+        before_names = set(os.listdir(workdir))
+        gen2 = sample_gen.generate_sample_folder(workdir)
+        after_names = set(os.listdir(workdir))
+        check("重复生成示例不覆盖同名文件",
+              gen2["ok"] and len(gen2["created"]) == 10 and before_names.issubset(after_names)
+              and len(after_names - before_names) == 10,
+              f"新增 {len(after_names - before_names)} 个文件")
+
+        # 7.6 整理目录外的源文件必须拦截
+        outside_dir = tempfile.mkdtemp(prefix="archiver_outside_")
+        try:
+            outside_file = os.path.join(outside_dir, "外部文件.txt")
+            with open(outside_file, "w", encoding="utf-8") as f:
+                f.write("outside")
+            outside_res = organizer.execute_archive(folder_row["id"], workdir, [{
+                "path": outside_file, "target_folder": "文档资料", "new_filename": "外部文件.txt",
+                "ai_category": "文档资料", "ai_reason": "安全边界测试", "is_duplicate": 0, "duplicate_group": "",
+            }])
+            check("拦截整理目录外的源文件",
+                  outside_res["ok"] and outside_res["failed"] == 1 and outside_res["moved"] == 0
+                  and os.path.exists(outside_file))
+            db.delete_batch(outside_res["batch_id"])
+        finally:
+            shutil.rmtree(outside_dir, ignore_errors=True)
+
+        # 7.7 重名文件自动追加序号，且原文件内容不被覆盖
+        conflict_dir = os.path.join(workdir, "文档资料")
+        os.makedirs(conflict_dir, exist_ok=True)
+        conflict_file = os.path.join(conflict_dir, "采购清单.md")
+        with open(conflict_file, "w", encoding="utf-8") as f:
+            f.write("原始文件，不允许覆盖")
+        conflict_res = organizer.execute_archive(folder_row["id"], workdir, [{
+            "path": os.path.join(workdir, "采购清单.md"), "target_folder": "文档资料",
+            "new_filename": "采购清单.md", "ai_category": "文档资料", "ai_reason": "重名测试",
+            "is_duplicate": 0, "duplicate_group": "",
+        }])
+        conflict_ops = [o for o in db.list_operations(conflict_res["batch_id"]) if o["op_status"] == "moved"]
+        with open(conflict_file, encoding="utf-8") as f:
+            conflict_kept = f.read()
+        check("同名文件不静默覆盖（自动追加序号）",
+              conflict_res["ok"] and conflict_res["moved"] == 1 and len(conflict_ops) == 1
+              and conflict_ops[0]["new_path"] != conflict_file and conflict_kept == "原始文件，不允许覆盖",
+              os.path.basename(conflict_ops[0]["new_path"]) if conflict_ops else "no moved op")
+        rb_conflict = organizer.rollback_batch(conflict_res["batch_id"])
+        check("重名测试后回滚恢复", rb_conflict["ok"] and os.path.exists(os.path.join(workdir, "采购清单.md")))
+        db.delete_batch(conflict_res["batch_id"])
+
+        # 7.8 单文件 PermissionError 不中断整批
+        ok_src = os.path.join(workdir, "可移动.txt")
+        locked_src = os.path.join(workdir, "被占用.txt")
+        for p in (ok_src, locked_src):
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("permission test")
+        locked_items = [
+            {"path": locked_src, "target_folder": "占用测试", "new_filename": "被占用.txt",
+             "ai_category": "占用测试", "ai_reason": "占用测试", "is_duplicate": 0, "duplicate_group": ""},
+            {"path": ok_src, "target_folder": "占用测试", "new_filename": "可移动.txt",
+             "ai_category": "占用测试", "ai_reason": "占用测试", "is_duplicate": 0, "duplicate_group": ""},
+        ]
+        original_move = organizer.shutil.move
+
+        def fake_move(src, dst, *args, **kwargs):
+            if os.path.basename(src) == "被占用.txt":
+                raise PermissionError("文件被其他程序占用")
+            return original_move(src, dst, *args, **kwargs)
+
+        organizer.shutil.move = fake_move
+        try:
+            locked_res = organizer.execute_archive(folder_row["id"], workdir, locked_items)
+        finally:
+            organizer.shutil.move = original_move
+        locked_ops = db.list_operations(locked_res["batch_id"])
+        check("单文件被占用不中断整批",
+              locked_res["ok"] and locked_res["moved"] == 1 and locked_res["failed"] == 1
+              and os.path.exists(locked_src),
+              f"moved={locked_res['moved']}, failed={locked_res['failed']}")
+        check("占用失败原因写入明细",
+              any(o["op_status"] == "failed" and "占用" in (o.get("error_msg") or "") for o in locked_ops))
+        db.delete_batch(locked_res["batch_id"])
+
+        # 7.9 AI 网络异常时返回具体原因（不访问真实网络）
+        original_chat = ai_client.chat_completion
+
+        def failing_chat(*args, **kwargs):
+            raise ai_client.AIError("请求超时")
+
+        ai_client.chat_completion = failing_chat
+        try:
+            ai_res = ai_client.analyze(
+                {"api_base_url": "https://example.invalid/v1", "api_key": "sk-test", "model_name": "x"},
+                workdir,
+                [{"file_id": "net1", "name": "采购清单.md", "ext": ".md",
+                  "path": os.path.join(workdir, "采购清单.md"), "size_text": "1 KB",
+                  "mtime": "2026-12-01 10:00", "summary": "采购清单"}],
+                [], [], "", False,
+            )
+        finally:
+            ai_client.chat_completion = original_chat
+        check("AI 断网/超时返回具体原因",
+              ai_res["ok"] is False and "AI 服务连接失败" in (ai_res.get("error") or "")
+              and "请求超时" in (ai_res.get("error") or ""))
+
+        # 7.10 删除目录记录时级联清理批次与明细
+        cascade_folder = db.upsert_folder(os.path.join(workdir, "cascade"), "级联测试")
+        cascade_batch = db.create_batch(cascade_folder["id"], 1)
+        db.add_operation(cascade_batch, "orig", "new", "类别", "理由", 0, "", "moved", "")
+        cascade_removed = db.delete_folder(cascade_folder["id"])
+        check("删除目录记录同时清理批次与明细",
+              cascade_removed["deleted_batches"] == 1
+              and db.get_batch(cascade_batch) is None
+              and db.list_operations(cascade_batch) == [])
+
         # 8. 统计
         stats = db.stats()
         check("统计接口返回结构完整", all(k in stats for k in
@@ -149,6 +275,12 @@ def main():
         # 历史记录删除
         db.delete_batch(result["batch_id"])
         check("删除历史记录", len(db.list_batches()) == 0)
+        db.delete_rule(main_rule["id"])
+        check("规则可清空", len(db.list_rules()) == 0)
+        removed_folder = db.delete_folder(folder_row["id"])
+        check("目录记录可删除且不删除磁盘文件",
+              bool(removed_folder) and db.get_folder(folder_row["id"]) is None
+              and os.path.exists(os.path.join(workdir, "实验报告.docx")))
 
         print("\n" + "=" * 64)
         print("全部自检通过 OK  ——  共 %d 项检查" % len(PASS))

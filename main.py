@@ -134,7 +134,7 @@ def main():
         width=1220,
         height=820,
         min_size=(1000, 660),
-        background_color="#0f172a",
+        background_color="#f1ece0",
         text_select=False,
     )
     api.set_window(window)

@@ -7,6 +7,9 @@
 import os
 import subprocess
 import functools
+import logging
+import re
+from urllib.parse import urlparse
 
 import webview
 
@@ -18,6 +21,73 @@ import sample_gen
 from paths import DATA_DIR
 
 
+_EXT_RULE_RE = re.compile(r"^\.[^./\\\s]{1,20}$")
+
+
+def _clean_settings(data):
+    """只接收已知配置键，并在写库前做类型/格式校验。
+
+    返回 (clean, error)。error 非空表示整批不保存，避免保存到一半。
+    """
+    if not isinstance(data, dict):
+        return None, "设置数据格式错误"
+    clean = {}
+    for key, value in data.items():
+        if key not in db.DEFAULT_SETTINGS:
+            continue  # 忽略未知键，防止任意写库
+        text = "" if value is None else str(value).strip()
+        if key == "api_base_url":
+            if text:
+                parsed = urlparse(text)
+                if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                    return None, "Base URL 需以 http:// 或 https:// 开头，例如 https://api.openai.com/v1"
+            clean[key] = text
+        elif key in ("skip_empty", "auto_rename", "vision_enabled", "recursive"):
+            clean[key] = "1" if str(value).strip().lower() in ("1", "true", "yes", "on") else "0"
+        elif key == "ignore_exts":
+            tokens = []
+            for part in re.split(r"[,，\s]+", text):
+                token = part.lower()
+                if not token:
+                    continue
+                if not token.startswith("."):
+                    token = "." + token
+                token = token[:20]
+                if token not in tokens:
+                    tokens.append(token)
+            clean[key] = ",".join(tokens)
+        elif key in ("model_name", "vision_model"):
+            clean[key] = text[:120]
+        else:
+            clean[key] = text
+    return clean, None
+
+
+def _clean_rule(pattern, match_type, target_folder):
+    """校验并规范化规则；返回 (rule_dict, error)。"""
+    pattern = (pattern or "").strip()
+    target_folder = (target_folder or "").strip()
+    if not pattern or not target_folder:
+        return None, "规则关键字与目标目录不能为空"
+    if match_type not in ("keyword", "ext"):
+        return None, "匹配方式无效，请使用关键字或扩展名"
+    if match_type == "ext":
+        pattern = pattern.lower()
+        if not pattern.startswith("."):
+            pattern = "." + pattern
+        if not _EXT_RULE_RE.match(pattern):
+            return None, "扩展名规则请填写单个后缀，例如 .pdf（不含路径和空格）"
+    elif len(pattern) > 100:
+        return None, "关键字过长，请控制在 100 个字符以内"
+    try:
+        target = organizer.safe_rel_folder(target_folder)
+    except organizer.PathValidationError as e:
+        return None, str(e)
+    if not target:
+        return None, "目标目录无效"
+    return {"pattern": pattern, "match_type": match_type, "target_folder": target}, None
+
+
 def api_method(fn):
     """统一异常兜底装饰器。"""
     @functools.wraps(fn)
@@ -25,8 +95,7 @@ def api_method(fn):
         try:
             return fn(self, *args, **kwargs)
         except Exception as e:  # 绝不让异常穿透到 pywebview
-            import traceback
-            traceback.print_exc()
+            logging.exception("API 方法 %s 失败", fn.__name__)
             return {"ok": False, "error": f"操作失败：{e}"}
     return wrapper
 
@@ -67,14 +136,19 @@ class Api:
 
     @api_method
     def save_settings(self, data):
-        settings = db.save_settings(data or {})
+        clean, error = _clean_settings(data or {})
+        if error:
+            return {"ok": False, "error": error}
+        settings = db.save_settings(clean)
         return {"ok": True, "settings": settings}
 
     @api_method
     def test_connection(self, data):
+        clean, error = _clean_settings(data or {})
+        if error:
+            return {"ok": False, "message": error}
         settings = db.get_settings()
-        if data:
-            settings.update({k: v for k, v in data.items() if v is not None})
+        settings.update(clean)
         return ai_client.test_connection(settings)
 
     # ------------------------------------------------------------------
@@ -86,13 +160,20 @@ class Api:
 
     @api_method
     def add_rule(self, pattern, match_type, target_folder):
-        pattern = (pattern or "").strip()
-        target_folder = (target_folder or "").strip()
-        if not pattern or not target_folder:
-            return {"ok": False, "error": "规则关键字与目标目录不能为空"}
-        if match_type not in ("keyword", "ext"):
-            match_type = "keyword"
-        rule = db.add_rule(pattern, match_type, target_folder, 1)
+        data, error = _clean_rule(pattern, match_type, target_folder)
+        if error:
+            return {"ok": False, "error": error}
+        rule = db.add_rule(data["pattern"], data["match_type"], data["target_folder"], 1)
+        return {"ok": True, "rule": rule}
+
+    @api_method
+    def update_rule(self, rule_id, pattern, match_type, target_folder):
+        data, error = _clean_rule(pattern, match_type, target_folder)
+        if error:
+            return {"ok": False, "error": error}
+        rule = db.update_rule(int(rule_id), data["pattern"], data["match_type"], data["target_folder"])
+        if not rule:
+            return {"ok": False, "error": "规则不存在或已被删除"}
         return {"ok": True, "rule": rule}
 
     @api_method
@@ -104,6 +185,34 @@ class Api:
     def delete_rule(self, rule_id):
         db.delete_rule(int(rule_id))
         return {"ok": True}
+
+    # ------------------------------------------------------------------
+    # 管理目录（记录 / 别名）
+    # ------------------------------------------------------------------
+    @api_method
+    def list_folders(self):
+        return {"ok": True, "folders": db.list_folders()}
+
+    @api_method
+    def update_folder(self, folder_id, alias):
+        folder = db.get_folder(int(folder_id))
+        if not folder:
+            return {"ok": False, "error": "目录记录不存在"}
+        alias = (alias or "").strip()[:60] or os.path.basename(folder["path"]) or folder["path"]
+        row = db.update_folder_alias(int(folder_id), alias)
+        return {"ok": True, "folder": row}
+
+    @api_method
+    def delete_folder(self, folder_id):
+        folder = db.get_folder(int(folder_id))
+        if not folder:
+            return {"ok": False, "error": "目录记录不存在"}
+        if db.get_settings().get("last_folder") == folder["path"]:
+            db.save_settings({"last_folder": ""})
+        removed = db.delete_folder(int(folder_id))
+        if not removed:
+            return {"ok": False, "error": "目录记录删除失败"}
+        return {"ok": True, "deleted_batches": removed.get("deleted_batches", 0)}
 
     # ------------------------------------------------------------------
     # 扫描 / AI 分析
@@ -162,7 +271,14 @@ class Api:
     def execute_archive(self, folder_id, folder_path, items):
         if not items:
             return {"ok": False, "error": "没有勾选任何文件"}
-        return organizer.execute_archive(int(folder_id), folder_path, items)
+        folder_path = os.path.abspath(folder_path or "")
+        if not os.path.isdir(folder_path):
+            return {"ok": False, "error": "目标目录不存在"}
+        fid = int(folder_id)
+        if not db.get_folder(fid):
+            # 极端情况下前端仍持有旧目录 id（目录记录被删），自动重建记录，保证批次外键有效
+            fid = db.upsert_folder(folder_path, os.path.basename(folder_path))["id"]
+        return organizer.execute_archive(fid, folder_path, items)
 
     @api_method
     def list_batches(self):

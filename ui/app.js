@@ -18,6 +18,8 @@ const state = {
   folderId: null,
   mode: '', // 'ai' | 'local' | ''
   batches: [],
+  editingRuleId: null,
+  lastSkipped: {},
 };
 
 /* ---------------- 基础工具 ---------------- */
@@ -55,6 +57,17 @@ function toast(msg, type = 'success', ms = 2800) {
     setTimeout(() => el.remove(), 260);
   }, ms);
 }
+
+/* ---------------- 未捕获异常兜底 ---------------- */
+window.addEventListener('error', (event) => {
+  const msg = event && event.message ? event.message : '未知脚本错误';
+  try { toast('界面发生异常：' + msg, 'error', 5000); } catch (_) { /* 忽略 */ }
+});
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event && event.reason;
+  const msg = reason && reason.message ? reason.message : String(reason || '未知错误');
+  try { toast('异步操作失败：' + msg, 'error', 5000); } catch (_) { /* 忽略 */ }
+});
 
 /* ---------------- Loading ---------------- */
 let loadingCount = 0;
@@ -233,9 +246,11 @@ function bindEvents() {
   $('#searchResults').addEventListener('click', onSearchAction);
 
   // 设置页
-  $('#ruleForm').addEventListener('submit', addRule);
+  $('#ruleForm').addEventListener('submit', submitRule);
+  $('#btnRuleCancel').addEventListener('click', cancelRuleEdit);
   $('#ruleList').addEventListener('change', onRuleToggle);
-  $('#ruleList').addEventListener('click', onRuleDelete);
+  $('#ruleList').addEventListener('click', onRuleListClick);
+  $('#folderList').addEventListener('click', onFolderAction);
   $('#btnSaveAI').addEventListener('click', saveAI);
   $('#btnTest').addEventListener('click', testConnection);
   $('#btnSaveGeneral').addEventListener('click', saveGeneral);
@@ -258,10 +273,15 @@ function bindEvents() {
    归档页
    =================================================================== */
 async function pickFolder() {
+  showLoading('请在系统对话框中选择文件夹…');
   try {
     const res = await call('choose_folder');
     if (res && res.ok && res.path) await loadFolder(res.path);
-  } catch (e) { toast('选择文件夹失败：' + e.message, 'error'); }
+  } catch (e) {
+    toast('选择文件夹失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
 }
 
 async function loadFolder(path) {
@@ -274,7 +294,10 @@ async function loadFolder(path) {
 
     state.folder = res.folder;
     state.folderId = res.folder_id;
+    state.mode = '';
+    state.lastSkipped = res.skipped || {};
     hidePlan();
+    hideBanner();
     state.files = (res.files || []).map((f) => ({
       ...f,
       selected: true,
@@ -291,7 +314,8 @@ async function loadFolder(path) {
     }));
 
     showWorkspace();
-    renderFolderMeta(res.skipped || {});
+    renderFolderMeta(state.lastSkipped);
+    await refreshFoldersQuiet();
     if (state.files.length === 0) {
       showScanEmpty();
       toast('该目录没有需要整理的文件', 'info');
@@ -300,6 +324,7 @@ async function loadFolder(path) {
       $('#fileTableWrap').classList.remove('hidden');
       renderFiles();
       updateSelection();
+      toast(`扫描完成：发现 ${state.files.length} 个待整理文件`, 'success');
       await runAnalyze();
     }
   } catch (e) {
@@ -320,6 +345,7 @@ function renderFolderMeta(skipped) {
   if (skipped.hidden) parts.push(`隐藏 ${skipped.hidden}`);
   if (skipped.ignored) parts.push(`忽略后缀 ${skipped.ignored}`);
   if (skipped.too_large) parts.push(`超大跳过 ${skipped.too_large}`);
+  if (skipped.unreadable) parts.push(`无法读取 ${skipped.unreadable}`);
   const time = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   $('#folderMeta').textContent = parts.join(' · ') + ` · 扫描于 ${time}`;
   $('#scanInfo').textContent = '';
@@ -327,20 +353,18 @@ function renderFolderMeta(skipped) {
 function showScanEmpty() {
   $('#fileTableWrap').classList.add('hidden');
   $('#scanEmpty').classList.remove('hidden');
-  $('#scanEmpty').classList.remove('hidden');
 }
 
 function renderFiles() {
   const tbody = $('#fileTbody');
   tbody.innerHTML = state.files.map((f, i) => {
-    const todo = !f.target_folder || f.target_folder === '待人工确认';
     const thumb = f.thumb ? `<img class="row-thumb" src="${f.thumb}" alt="" />` : '';
-    return `<tr data-idx="${i}" class="${f.ignored ? 'ignored' : ''}">
+    return `<tr data-idx="${i}" class="${f.failed ? 'row-failed ' : ''}${f.ignored ? 'ignored' : ''}">
       <td class="col-check"><input type="checkbox" class="row-check" data-idx="${i}" ${f.selected ? 'checked' : ''}></td>
       <td class="col-name"><div class="fname-wrap">${thumb}<div class="fname">${esc(f.name)}</div></div><div class="fmeta">${esc(f.size_text)} · ${esc(f.mtime)}</div></td>
       <td><input class="cell-input" data-idx="${i}" data-field="target_folder" value="${esc(f.target_folder || '')}" placeholder="${f.ignored ? '—' : '待人工确认'}"></td>
       <td><input class="cell-input" data-idx="${i}" data-field="new_filename" value="${esc(f.new_filename || f.name)}"></td>
-      <td class="col-reason">${esc(f.reason || '—')}</td>
+      <td class="col-reason">${f.failed ? `<div class="fail-reason">${esc(f.failed_msg || '移动失败')}</div>` : ''}${esc(f.reason || '—')}</td>
       <td class="col-flag">${rowFlags(f)}</td>
     </tr>`;
   }).join('');
@@ -352,9 +376,10 @@ function rowFlags(f) {
   const dup = f.is_duplicate ? `<span class="flag dup" title="${esc(f.duplicate_group || '')}">重复/多版本</span>` : '';
   const vision = f.vision_ok ? '<span class="flag vision">视觉识别</span>' : '';
   const ignored = f.ignored ? '<span class="flag ignore">指令跳过</span>' : '';
+  const failed = f.failed ? `<span class="flag fail" title="${esc(f.failed_msg || '')}">移动失败</span>` : '';
   const todo = !f.target_folder || f.target_folder === '待人工确认';
-  const stateFlag = ignored ? '' : (todo ? '<span class="flag todo">待确认</span>' : '<span class="flag ok">已分类</span>');
-  return dup + vision + ignored + stateFlag;
+  const stateFlag = (ignored || f.failed) ? '' : (todo ? '<span class="flag todo">待确认</span>' : '<span class="flag ok">已分类</span>');
+  return dup + vision + ignored + failed + stateFlag;
 }
 
 function updateRowFlag(idx) {
@@ -400,7 +425,7 @@ async function runAnalyze() {
       renderFiles();
       updateSelection();
       hideBanner();
-      if (res.warning) showBanner(res.warning, false);
+      if (res.warning) showBanner(res.warning, !!res.can_fallback);
       const visionCount = (res.items || []).filter((i) => i.vision).length;
       let msg = `AI 已生成 ${(res.items || []).length} 条归档建议`;
       if (res.vision_used) msg += `（含 ${visionCount} 张图片视觉识别）`;
@@ -539,8 +564,14 @@ async function doExecute(selected) {
     }));
     const res = await call('execute_archive', state.folderId, state.folder, items);
     if (res && res.ok) {
+      applyExecuteResults(res);
       await refreshStatsQuiet();
       showResultModal(res);
+      const failedCount = Number(res.failed || 0);
+      toast(failedCount
+        ? `归档完成：成功 ${res.moved} 个，失败 ${failedCount} 个`
+        : `归档完成：成功移动 ${res.moved} 个文件`,
+        failedCount ? 'warn' : 'success', 3600);
     } else {
       toast((res && res.error) || '归档失败', 'error');
     }
@@ -548,6 +579,33 @@ async function doExecute(selected) {
     toast('归档失败：' + e.message, 'error');
   } finally {
     hideLoading();
+  }
+}
+
+/* 执行结果回填：成功的文件从待整理列表移除；失败的文件保留并标红 */
+function applyExecuteResults(res) {
+  const resultMap = {};
+  (res.results || []).forEach((r) => { resultMap[r.original_path] = r; });
+  state.files = state.files.filter((f) => {
+    const r = resultMap[f.path];
+    return !(r && r.status === 'moved');
+  });
+  state.files.forEach((f) => {
+    const r = resultMap[f.path];
+    if (r && r.status !== 'moved') {
+      f.failed = true;
+      f.failed_msg = r.error || '移动失败';
+      f.selected = false;
+    }
+  });
+  renderFiles();
+  renderFolderMeta(state.lastSkipped || {});
+  updateSelection();
+  if (!state.files.length) {
+    showScanEmpty();
+  } else {
+    $('#scanEmpty').classList.add('hidden');
+    $('#fileTableWrap').classList.remove('hidden');
   }
 }
 
@@ -561,14 +619,14 @@ function showResultModal(res) {
   if (failed.length) {
     html += `<p class="err-text">以下文件未能移动：</p><ul style="padding-left:18px;margin:6px 0;">`;
     failed.forEach((r) => {
-      html += `<li>${esc(baseName(r.original_path))} — ${esc(r.error || '未知错误')}</li>`;
+      html += `<li class="err-text">${esc(baseName(r.original_path))} — ${esc(r.error || '未知错误')}</li>`;
     });
     html += `</ul>`;
   }
   html += `<p class="muted">本次批次已记录，可在「历史与统计」中查看明细或一键撤销。</p>`;
   openModal('归档完成', html, [
     { text: '查看历史', cls: 'outline', onClick: () => { closeModal(); showPage('history'); } },
-    { text: '完成', cls: 'primary', onClick: () => { closeModal(); if (state.folder) loadFolder(state.folder); } },
+    { text: '完成', cls: 'primary', onClick: closeModal },
   ]);
 }
 
@@ -868,6 +926,7 @@ function renderSettings() {
   $('#setVisionModel').value = state.settings.vision_model || '';
   toggleVisionInput();
   renderRules();
+  renderFolders();
 }
 
 /* 关闭视觉开关时禁用视觉模型输入框，避免误以为已生效 */
@@ -897,28 +956,62 @@ function renderRules() {
         <input type="checkbox" data-act="toggle" data-id="${r.id}" ${r.enabled ? 'checked' : ''}>
         <span></span>
       </label>
+      <button class="mini-btn" data-act="edit" data-id="${r.id}">编辑</button>
       <button class="mini-btn danger" data-act="del" data-id="${r.id}">删除</button>
     </div>`;
   }).join('');
 }
 
-async function addRule(e) {
+/* 切换规则表单的「新增 / 编辑」状态 */
+function setRuleFormMode(rule) {
+  state.editingRuleId = rule ? rule.id : null;
+  const btn = $('#btnRuleSubmit');
+  const icon = btn ? btn.querySelector('use') : null;
+  const text = $('#ruleSubmitText');
+  const cancel = $('#btnRuleCancel');
+  if (rule) {
+    $('#ruleType').value = rule.match_type === 'ext' ? 'ext' : 'keyword';
+    $('#rulePattern').value = rule.pattern || '';
+    $('#ruleTarget').value = rule.target_folder || '';
+    if (text) text.textContent = '保存修改';
+    if (icon) icon.setAttribute('href', '#i-check');
+    if (cancel) cancel.hidden = false;
+    const pat = $('#rulePattern');
+    if (pat) pat.focus();
+  } else {
+    $('#ruleForm').reset();
+    if (text) text.textContent = '添加';
+    if (icon) icon.setAttribute('href', '#i-plus');
+    if (cancel) cancel.hidden = true;
+  }
+}
+
+function cancelRuleEdit() {
+  setRuleFormMode(null);
+}
+
+async function submitRule(e) {
   e.preventDefault();
+  if (!$('#loading').classList.contains('hidden')) return;
   const pattern = $('#rulePattern').value.trim();
   const matchType = $('#ruleType').value;
   const target = $('#ruleTarget').value.trim();
   if (!pattern || !target) { toast('请填写关键字与目标目录', 'warn'); return; }
-  showLoading('添加规则…');
+  const editingId = state.editingRuleId;
+  showLoading(editingId ? '正在更新规则…' : '正在添加规则…');
   try {
-    const res = await call('add_rule', pattern, matchType, target);
+    const res = editingId
+      ? await call('update_rule', editingId, pattern, matchType, target)
+      : await call('add_rule', pattern, matchType, target);
     if (res && res.ok) {
-      $('#rulePattern').value = '';
-      $('#ruleTarget').value = '';
+      setRuleFormMode(null);
       await reloadRules();
-      toast('规则已添加', 'success');
-    } else toast((res && res.error) || '添加失败', 'error');
+      toast(editingId ? '规则已更新' : '规则已添加', 'success');
+    } else {
+      toast((res && res.error) || (editingId ? '更新失败' : '添加失败'), 'error');
+    }
   } catch (err) {
-    toast('添加失败：' + err.message, 'error');
+    toast((editingId ? '更新失败：' : '添加失败：') + err.message, 'error');
   } finally {
     hideLoading();
   }
@@ -926,29 +1019,192 @@ async function addRule(e) {
 
 async function reloadRules() {
   const res = await call('list_rules');
-  if (res && res.ok) { state.rules = res.rules || []; renderRules(); }
+  if (res && res.ok) {
+    state.rules = res.rules || [];
+    renderRules();
+  } else {
+    toast((res && res.error) || '刷新规则失败', 'error');
+  }
 }
 
 async function onRuleToggle(e) {
   const inp = e.target.closest('[data-act="toggle"]');
   if (!inp) return;
+  const id = Number(inp.dataset.id);
+  const checked = inp.checked;
+  showLoading(checked ? '正在启用规则…' : '正在停用规则…');
   try {
-    const res = await call('toggle_rule', Number(inp.dataset.id), inp.checked);
+    const res = await call('toggle_rule', id, checked);
     if (res && res.ok) {
-      state.rules = state.rules.map((r) => r.id === Number(inp.dataset.id) ? { ...r, enabled: inp.checked ? 1 : 0 } : r);
+      state.rules = state.rules.map((r) => r.id === id ? { ...r, enabled: checked ? 1 : 0 } : r);
       renderRules();
-      toast(inp.checked ? '规则已启用' : '规则已停用', 'info');
+      toast(checked ? '规则已启用' : '规则已停用', 'info');
+    } else {
+      inp.checked = !checked;
+      toast((res && res.error) || '操作失败', 'error');
     }
-  } catch (err) { toast('操作失败：' + err.message, 'error'); }
+  } catch (err) {
+    inp.checked = !checked;
+    toast('操作失败：' + err.message, 'error');
+  } finally {
+    hideLoading();
+  }
 }
 
-async function onRuleDelete(e) {
-  const btn = e.target.closest('[data-act="del"]');
+function onRuleListClick(e) {
+  const btn = e.target.closest('[data-act="edit"], [data-act="del"]');
   if (!btn) return;
+  const id = Number(btn.dataset.id);
+  if (btn.dataset.act === 'edit') {
+    const rule = (state.rules || []).find((r) => r.id === id);
+    if (rule) setRuleFormMode(rule);
+    return;
+  }
+  confirmRuleDelete(id);
+}
+
+function confirmRuleDelete(id) {
+  const rule = (state.rules || []).find((r) => r.id === id);
+  const label = rule ? `「${esc(rule.pattern)}」→「${esc(rule.target_folder)}」` : `规则 #${id}`;
+  openModal('删除规则？', `<p>将删除自定义规则 ${label}。</p>
+    <p class="muted">删除后，该规则不再参与本地规则整理与 AI 提示；已归档的文件不受影响。</p>`,
+    [
+      { text: '取消', cls: 'ghost', onClick: closeModal },
+      { text: '删除', cls: 'danger', onClick: () => { closeModal(); doDeleteRule(id); } },
+    ]);
+}
+
+async function doDeleteRule(id) {
+  showLoading('正在删除规则…');
   try {
-    const res = await call('delete_rule', Number(btn.dataset.id));
-    if (res && res.ok) { await reloadRules(); toast('规则已删除', 'success'); }
-  } catch (err) { toast('删除失败：' + err.message, 'error'); }
+    const res = await call('delete_rule', id);
+    if (res && res.ok) {
+      if (state.editingRuleId === id) setRuleFormMode(null);
+      await reloadRules();
+      toast('规则已删除', 'success');
+    } else {
+      toast((res && res.error) || '删除失败', 'error');
+    }
+  } catch (err) {
+    toast('删除失败：' + err.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+/* ---------------- 已管理目录 CRUD ---------------- */
+function renderFolders() {
+  const box = $('#folderList');
+  if (!box) return;
+  const folders = state.folders || [];
+  if (!folders.length) {
+    box.innerHTML = '<div class="rule-empty">还没有管理目录。到「智能归档」选择并扫描一个文件夹后，它会自动记录在这里。</div>';
+    return;
+  }
+  box.innerHTML = folders.map((f) => {
+    const alias = f.alias || baseName(f.path) || f.path;
+    return `<div class="folder-item">
+      <div class="folder-icon"><svg><use href="#i-folder"></use></svg></div>
+      <div class="folder-info">
+        <div class="folder-name">${esc(alias)}</div>
+        <div class="folder-fullpath" title="${esc(f.path || '')}">${esc(f.path || '')}</div>
+        <div class="folder-meta-text">${f.last_scanned_at ? '最近扫描：' + esc(f.last_scanned_at) : '尚未扫描'}</div>
+      </div>
+      <div class="folder-actions">
+        <button class="mini-btn" data-act="rename-folder" data-id="${f.id}">重命名</button>
+        <button class="mini-btn danger" data-act="delete-folder" data-id="${f.id}">删除</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function refreshFoldersQuiet() {
+  try {
+    const res = await call('list_folders');
+    if (res && res.ok) {
+      state.folders = res.folders || [];
+      renderRecentDirs();
+      renderFolders();
+    }
+  } catch (e) { /* 静默刷新，不打断主流程 */ }
+}
+
+function onFolderAction(e) {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const id = Number(btn.dataset.id);
+  if (btn.dataset.act === 'rename-folder') return promptRenameFolder(id);
+  if (btn.dataset.act === 'delete-folder') return confirmDeleteFolder(id);
+}
+
+function promptRenameFolder(id) {
+  const folder = (state.folders || []).find((f) => f.id === id);
+  if (!folder) { toast('目录记录不存在，请刷新后重试', 'error'); return; }
+  openModal('重命名目录', `<p class="muted">别名只影响界面显示，不会改变磁盘上的真实路径。</p>
+    <div class="field"><label>目录别名</label><input type="text" id="folderAliasInput" maxlength="60" value="${esc(folder.alias || '')}" placeholder="${esc(baseName(folder.path) || '目录别名')}" /></div>`,
+    [
+      { text: '取消', cls: 'ghost', onClick: closeModal },
+      { text: '保存', cls: 'primary', onClick: () => saveFolderAlias(id) },
+    ]);
+  setTimeout(() => {
+    const inp = $('#folderAliasInput');
+    if (inp) { inp.focus(); inp.select(); }
+  }, 60);
+}
+
+async function saveFolderAlias(id) {
+  const input = $('#folderAliasInput');
+  const alias = input ? input.value.trim() : '';
+  showLoading('正在保存目录别名…');
+  try {
+    const res = await call('update_folder', id, alias);
+    if (res && res.ok) {
+      closeModal();
+      await refreshFoldersQuiet();
+      toast('目录别名已更新', 'success');
+    } else {
+      toast((res && res.error) || '保存失败', 'error');
+    }
+  } catch (e) {
+    toast('保存失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function confirmDeleteFolder(id) {
+  const folder = (state.folders || []).find((f) => f.id === id);
+  const name = folder ? (folder.alias || baseName(folder.path) || folder.path) : `目录 #${id}`;
+  openModal('删除目录记录？', `<p>将删除管理记录 <b>${esc(name)}</b> 及其在本机数据库中的归档批次与明细。</p>
+    <p class="err-text">这只是删除本软件的记录，不会移动或删除磁盘上的任何文件，也无法再通过本软件撤销这些批次。</p>`,
+    [
+      { text: '取消', cls: 'ghost', onClick: closeModal },
+      { text: '删除记录', cls: 'danger', onClick: () => { closeModal(); doDeleteFolder(id); } },
+    ]);
+}
+
+async function doDeleteFolder(id) {
+  showLoading('正在删除目录记录…');
+  try {
+    const res = await call('delete_folder', id);
+    if (res && res.ok) {
+      if (state.folderId === id) {
+        state.folder = ''; state.folderId = null; state.files = []; state.mode = '';
+        hidePlan(); hideBanner();
+        $('#archiveWorkspace').classList.add('hidden');
+        $('#archiveEmpty').classList.remove('hidden');
+      }
+      await refreshFoldersQuiet();
+      await refreshStatsQuiet();
+      toast(res.deleted_batches ? `目录记录已删除（同时移除 ${res.deleted_batches} 个批次历史）` : '目录记录已删除', 'success', 3600);
+    } else {
+      toast((res && res.error) || '删除失败', 'error');
+    }
+  } catch (e) {
+    toast('删除失败：' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
 }
 
 async function saveAI() {
@@ -1000,6 +1256,7 @@ async function testConnection() {
   } catch (e) {
     box.classList.add('err');
     box.textContent = '✗ ' + e.message;
+    toast('AI 连接失败：' + e.message, 'error');
   } finally {
     hideLoading();
   }

@@ -59,3 +59,7 @@ INDEX_HTML = os.path.join(RESOURCE_DIR, "ui", "index.html")
 
 def ensure_dirs() -> None:
     os.makedirs(DATA_DIR, exist_ok=True)
+    # 支持测试或高级用户通过 ARCHIVER_DB 把数据库放到任意位置
+    db_dir = os.path.dirname(os.path.abspath(DB_PATH))
+    if db_dir:
+        os.makedirs(db_dir, exist_ok=True)

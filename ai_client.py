@@ -11,6 +11,8 @@ AI 只负责“语义”部分：分类、重命名、识别重复版本、给�
 任何网络 / 接口异常都封装成 AIError 抛出，由上层捕获并触发“本地规则降级”。
 """
 import json
+import logging
+import os
 import re
 import time
 import requests
@@ -55,6 +57,11 @@ class AIError(Exception):
 def is_image_file(file: dict) -> bool:
     """按扩展名判断是否为可视觉识别的图片。"""
     return (file.get("ext") or "").lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
+
+def _is_local_url(url: str) -> bool:
+    """本地模型地址允许不填 API Key。"""
+    return any(host in (url or "") for host in ("localhost", "127.0.0.1", "0.0.0.0", "[::1]"))
 
 
 def build_messages(folder_path: str, files: list, rules: list, subfolders: list,
@@ -325,8 +332,7 @@ def analyze(settings: dict, folder_path: str, files: list, rules: list,
         return {"ok": True, "items": [], "plan_summary": ""}
     if not settings.get("api_base_url"):
         return {"ok": False, "error": "尚未配置 AI 接口（Base URL 为空），请到「规则与设置」中填写"}
-    if not settings.get("api_key") and "localhost" not in settings.get("api_base_url", "") \
-            and "127.0.0.1" not in settings.get("api_base_url", ""):
+    if not settings.get("api_key") and not _is_local_url(settings.get("api_base_url", "")):
         return {"ok": False, "error": "尚未配置 API Key，请到「规则与设置」中填写"}
 
     images = [f for f in files if vision_enabled and is_image_file(f)]
@@ -345,7 +351,13 @@ def analyze(settings: dict, folder_path: str, files: list, rules: list,
             plan_summary = res.get("plan_summary", "")
             raw_preview = res.get("raw", "")
         except Exception as e:  # 保留已扫描列表，由上层提示并降级
-            text_error = f"AI 返回内容无法解析为 JSON：{e}"
+            if isinstance(e, AIError):
+                # 断网 / 超时 / 401 等接口错误，保留原始原因以便界面给出具体提示
+                text_error = f"AI 服务连接失败：{e}。请检查网络、Base URL 或 API Key。"
+            else:
+                # 模型输出不是合法 JSON（parse_json_response / _normalize_items 抛出）
+                text_error = f"AI 返回内容无法解析为 JSON：{e}"
+            logging.warning("[ai] 文本文件分析失败：%s", e)
 
     # ---- 2) 图片：逐张视觉识别，单文件异常隔离 ----
     vision_failed = []
@@ -358,7 +370,7 @@ def analyze(settings: dict, folder_path: str, files: list, rules: list,
             items.append(analyze_image(settings, f, user_instruction))
         except Exception as e:
             # 图片损坏 / 模型不支持图片（HTTP 400 等）→ 仅该图片降级
-            print(f"[vision] 第 {idx + 1} 张图片识别失败：{e}")
+            logging.warning("[vision] 第 %d 张图片识别失败：%s", idx + 1, e)
             items.append(_fallback_item(f, "视觉识别失败或当前模型不支持图片"))
             vision_failed.append(f["file_id"])
 
@@ -380,6 +392,11 @@ def analyze(settings: dict, folder_path: str, files: list, rules: list,
 
     if text_error and not items:
         return {"ok": False, "error": text_error, "raw": raw_preview}
+    warnings = []
+    if text_error:
+        warnings.append(text_error)
+    if vision_failed:
+        warnings.append(f"{len(vision_failed)} 张图片识别失败，已标记为「待人工确认」")
     result = {
         "ok": True,
         "items": ordered,
@@ -388,8 +405,9 @@ def analyze(settings: dict, folder_path: str, files: list, rules: list,
         "vision_failed": vision_failed,
         "raw": raw_preview,
     }
-    if text_error:
-        result["warning"] = text_error
+    if warnings:
+        result["warning"] = "；".join(warnings)
+        result["can_fallback"] = True
     return result
 
 
@@ -469,7 +487,7 @@ _DUP_SUFFIX = re.compile(r"(?:_?终版|_?最终版|_?副本|_?copy|_?final|\(\d+
 
 
 def _normalize_stem(name: str) -> str:
-    stem, _ = __import__("os").path.splitext(name)
+    stem, _ = os.path.splitext(name)
     stem = _DUP_SUFFIX.sub("", stem).strip(" _-")
     return stem.lower()
 
