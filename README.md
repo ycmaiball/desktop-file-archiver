@@ -28,7 +28,7 @@
 ## ⬇️ 直接下载（Windows 用户）
 
 1. 打开本仓库的 [**Releases**](../../releases/latest) 页面；
-2. 下载 `desktop-file-archiver-v1.3.0.exe`（后续版本为 `desktop-file-archiver-*.exe`）；
+2. 下载 `desktop-file-archiver-v1.3.1.exe`（后续版本为 `desktop-file-archiver-*.exe`）；
 3. 双击运行即可，**无需安装 Python 或任何依赖**。
 
 > 单文件绿色版，约 27 MB。首次运行会在 exe 同目录生成 `data/` 文件夹保存数据库与日志；卸载直接删除 exe 与该文件夹即可。
@@ -170,6 +170,12 @@ py build_exe.py          # 等价于对 archiver.spec 执行 PyInstaller，并�
 ---
 
 ## 七、更新日志
+
+### v1.3.1（2026-12-20）· 修复思考型模型批量分析返回空内容
+
+- **问题**：AI 分析把文档批量交给思考型模型（如 `deepseek-flash`）时，模型会先用 `reasoning_content` 完成思考，再输出最终 JSON。原先 `max_tokens=2000` 在几十个文件时会被思考过程全部耗尽（`finish_reason=length`），最终 `content` 为空，界面误报「模型返回内容为空」。
+- **修复**：文本批量分析的输出额度提高到 8000；当模型确实没有返回最终内容时，提示具体原因（输出额度 / 思考 token / finish_reason），并提示可减少单批文件数或换用非思考模型，不再与网络连接失败混为一谈。
+- **验证**：本机 31 个文档用 `deepseek-flash` 复现：2000 额度时思考 2000 token、content 为空；8000 额度时思考 3334 token、正常返回 JSON（5312 完成 token）。回归自检 35 + 21 项全部通过。
 
 ### v1.3.0（2026-12-19）· 课程代码审计加固
 

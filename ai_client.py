@@ -49,9 +49,18 @@ VISION_SYSTEM_PROMPT = """你是一个视觉归档助手。请识别用户图片
 # 单次最多请求视觉模型识别的图片数量，避免一次分析耗时过长
 MAX_VISION_FILES = 6
 
+# 文本分析的最大输出额度。思考型模型（如 deepseek-flash）会先用掉一部分
+# 额度生成 reasoning_content，再输出最终 JSON；2000 在几十个文件时会被
+# 思考过程耗尽，导致 content 为空，所以这里给足额度。
+TEXT_MAX_TOKENS = 8000
+
 
 class AIError(Exception):
     """AI 调用相关的可读异常。"""
+
+
+class AIOutputError(AIError):
+    """模型有响应，但没有返回可用的最终内容（例如思考耗尽输出额度）。"""
 
 
 def is_image_file(file: dict) -> bool:
@@ -174,9 +183,23 @@ def chat_completion(settings: dict, messages: list, timeout: int = 90,
 
     try:
         data = resp.json()
-        return data["choices"][0]["message"]["content"]
+        choice = data["choices"][0]
+        content = choice["message"].get("content")
     except (KeyError, IndexError, ValueError) as e:
         raise AIError(f"接口返回格式异常：{e}")
+    if not isinstance(content, str) or not content.strip():
+        finish = choice.get("finish_reason", "unknown")
+        usage = data.get("usage") or {}
+        details = usage.get("completion_tokens_details") or {}
+        reasoning_tokens = details.get("reasoning_tokens")
+        extra = f"，思考已用 {reasoning_tokens} token" if reasoning_tokens else ""
+        if finish == "length":
+            raise AIOutputError(
+                f"模型思考耗尽了输出额度（max_tokens={max_tokens}{extra}，finish_reason=length），"
+                "未生成最终 JSON；请减少单批文件数或换用非思考模型"
+            )
+        raise AIOutputError(f"模型返回内容为空（finish_reason={finish}{extra}）")
+    return content
 
 
 def parse_json_response(raw: str) -> dict:
@@ -231,7 +254,7 @@ def _analyze_text(settings: dict, folder_path: str, files: list, rules: list,
                   subfolders: list, user_instruction: str) -> dict:
     """文本模型分析（文档类文件）。解析失败会抛出异常，由 analyze 统一兜底。"""
     messages = build_messages(folder_path, files, rules, subfolders, user_instruction)
-    raw = chat_completion(settings, messages)
+    raw = chat_completion(settings, messages, max_tokens=TEXT_MAX_TOKENS)
     data = parse_json_response(raw)
     valid_ids = {f["file_id"] for f in files}
     items = _normalize_items(data, valid_ids, allow_ignore=bool(user_instruction))
@@ -351,7 +374,10 @@ def analyze(settings: dict, folder_path: str, files: list, rules: list,
             plan_summary = res.get("plan_summary", "")
             raw_preview = res.get("raw", "")
         except Exception as e:  # 保留已扫描列表，由上层提示并降级
-            if isinstance(e, AIError):
+            if isinstance(e, AIOutputError):
+                # 模型有响应但没给出最终 JSON（多数是思考耗尽输出额度）
+                text_error = f"AI 分析未完成：{e}"
+            elif isinstance(e, AIError):
                 # 断网 / 超时 / 401 等接口错误，保留原始原因以便界面给出具体提示
                 text_error = f"AI 服务连接失败：{e}。请检查网络、Base URL 或 API Key。"
             else:
