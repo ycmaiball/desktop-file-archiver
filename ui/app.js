@@ -20,6 +20,9 @@ const state = {
   batches: [],
   editingRuleId: null,
   lastSkipped: {},
+  lastBatchId: null,     // 最近一次归档批次，用于归档页的即时撤回条
+  lastBatchMoved: 0,
+  rollbackBusy: false,   // 撤回归档期间防止重复提交
 };
 
 /* ---------------- 基础工具 ---------------- */
@@ -200,6 +203,7 @@ function bindEvents() {
   $('#btnFallback').addEventListener('click', () => doLocal());
   $('#btnLocal').addEventListener('click', () => doLocal());
   $('#btnExecute').addEventListener('click', executeArchive);
+  $('#btnUndoLast').addEventListener('click', onUndoLastClick);
   $('#chkRecursive').addEventListener('change', () => state.folder && loadFolder(state.folder));
   $('#chkAll').addEventListener('change', (e) => {
     state.files.forEach((f) => { f.selected = e.target.checked; });
@@ -265,6 +269,7 @@ function bindEvents() {
 
   // 模态框
   $('#modalClose').addEventListener('click', closeModal);
+  $('#modalBody').addEventListener('click', onDetailAction);
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
 }
@@ -537,6 +542,28 @@ function showBanner(msg, canFallback) {
 }
 function hideBanner() { $('#aiBanner').classList.add('hidden'); }
 
+/* 归档成功后的即时撤回条：记录最近批次，用户无需切到历史页 */
+function showUndoBanner(batchId, count) {
+  const n = Number(count || 0);
+  if (!batchId || n <= 0) { hideUndoBanner(); return; }
+  state.lastBatchId = Number(batchId);
+  state.lastBatchMoved = n;
+  $('#undoBannerText').innerHTML =
+    `本次归档批次 <b>#${Number(batchId)}</b> 已移动 <b>${n}</b> 个文件，可直接撤回并恢复原位置。`;
+  $('#undoBanner').classList.remove('hidden');
+  $('#btnUndoLast').disabled = !!state.rollbackBusy;
+}
+function hideUndoBanner() { $('#undoBanner').classList.add('hidden'); }
+
+/* 撤回执行期间禁用所有可见入口，避免连点导致重复移动 */
+function setRollbackBusy(busy) {
+  state.rollbackBusy = !!busy;
+  const main = $('#btnUndoLast');
+  if (main) main.disabled = !!busy;
+  $$('#batchTbody [data-act="rollback"]').forEach((b) => { b.disabled = !!busy; });
+  $$('#modalBody [data-op-rollback]').forEach((b) => { b.disabled = !!busy; });
+}
+
 function executeArchive() {
   const selected = state.files.filter((f) => f.selected);
   if (!selected.length) { toast('请至少勾选一个文件', 'warn'); return; }
@@ -566,6 +593,13 @@ async function doExecute(selected) {
     if (res && res.ok) {
       applyExecuteResults(res);
       await refreshStatsQuiet();
+      if (Number(res.moved || 0) > 0) {
+        showUndoBanner(res.batch_id, res.moved);
+      } else {
+        state.lastBatchId = res.batch_id ? Number(res.batch_id) : null;
+        state.lastBatchMoved = 0;
+        hideUndoBanner();
+      }
       showResultModal(res);
       const failedCount = Number(res.failed || 0);
       toast(failedCount
@@ -623,11 +657,18 @@ function showResultModal(res) {
     });
     html += `</ul>`;
   }
-  html += `<p class="muted">本次批次已记录，可在「历史与统计」中查看明细或一键撤销。</p>`;
-  openModal('归档完成', html, [
+  html += `<p class="muted">本次批次已记录，可立即撤销本次归档，也可在「历史与统计」中查看明细或按批次撤销。</p>`;
+  const buttons = [
     { text: '查看历史', cls: 'outline', onClick: () => { closeModal(); showPage('history'); } },
-    { text: '完成', cls: 'primary', onClick: closeModal },
-  ]);
+  ];
+  if (Number(res.moved || 0) > 0) {
+    buttons.push({
+      text: '撤销本次归档', cls: 'danger',
+      onClick: () => { closeModal(); confirmRollback(res.batch_id, res.moved); },
+    });
+  }
+  buttons.push({ text: '完成', cls: 'primary', onClick: closeModal });
+  openModal('归档完成', html, buttons);
 }
 
 async function refreshStatsQuiet() {
@@ -716,9 +757,11 @@ function renderBatches() {
   }
   tableScroll.classList.remove('hidden');
   $('#batchEmpty').classList.add('hidden');
+  const statusMap = { applied: '已归档', rolled_back: '已撤销', partially_rolled_back: '部分撤销' };
   tbody.innerHTML = list.map((b) => {
-    const statusText = b.status === 'applied' ? '已归档' : '已撤销';
-    const canRollback = b.status === 'applied';
+    const statusText = statusMap[b.status] || b.status;
+    const canRollback = ['applied', 'partially_rolled_back'].includes(b.status)
+      && Number(b.moved_count || 0) > 0;
     return `<tr>
       <td>${esc(b.created_at || '')}</td>
       <td><div class="fname" style="font-size:12.5px">${esc(b.folder_alias || baseName(b.folder_path))}</div>
@@ -750,15 +793,27 @@ async function showBatchDetail(id) {
     const res = await call('batch_detail', id);
     if (!res.ok) { toast(res.error || '加载失败', 'error'); return; }
     const ops = res.operations || [];
-    let html = `<p class="muted">批次 #${id} · ${esc(res.batch.created_at || '')} · 共 ${ops.length} 条操作</p>`;
-    html += `<table class="detail-table"><thead><tr><th>文件</th><th>目标分类</th><th>状态</th></tr></thead><tbody>`;
+    const batchStatusMap = { applied: '已归档', rolled_back: '已撤销', partially_rolled_back: '部分撤销' };
+    const batchStatusText = batchStatusMap[res.batch.status] || res.batch.status || '';
+    let html = `<p class="muted">批次 #${id} · ${esc(res.batch.created_at || '')} · 共 ${ops.length} 条操作
+      <span class="status-badge ${esc(res.batch.status || '')}">${esc(batchStatusText)}</span></p>`;
+    html += `<table class="detail-table"><thead><tr><th>文件</th><th>目标分类</th><th>状态</th><th>操作</th></tr></thead><tbody>`;
     ops.forEach((o) => {
-      const stMap = { moved: '已移动', rolled_back: '已撤销', failed: '失败', skipped: '跳过' };
-      const cls = o.op_status === 'failed' ? 'err-text' : (o.op_status === 'moved' ? 'ok-text' : '');
+      const stMap = {
+        moved: '已移动', rolled_back: '已撤销', rollback_failed: '撤回失败',
+        failed: '失败', skipped: '跳过',
+      };
+      const isError = o.op_status === 'failed' || o.op_status === 'rollback_failed';
+      const cls = isError ? 'err-text' : (o.op_status === 'moved' ? 'ok-text' : 'muted');
       const name = baseName(o.original_path);
-      const err = o.error_msg ? `<div class="muted" style="font-size:11px">${esc(o.error_msg)}</div>` : '';
+      const err = o.error_msg
+        ? `<div class="${isError ? 'err-text' : 'muted'}" style="font-size:11px;font-weight:500">${esc(o.error_msg)}</div>`
+        : '';
+      const action = o.op_status === 'moved'
+        ? `<button class="mini-btn" data-op-rollback="${o.id}" data-batch-id="${id}">撤回此文件</button>`
+        : '<span class="muted">—</span>';
       html += `<tr><td>${esc(name)}${err}</td><td>${esc(o.ai_category || '')}</td>
-        <td><span class="${cls}">${stMap[o.op_status] || o.op_status}</span></td></tr>`;
+        <td><span class="${cls}">${stMap[o.op_status] || esc(o.op_status)}</span></td><td>${action}</td></tr>`;
     });
     html += `</tbody></table>`;
     openModal('批次明细', html, [{ text: '关闭', cls: 'primary', onClick: closeModal }]);
@@ -769,30 +824,148 @@ async function showBatchDetail(id) {
   }
 }
 
-function confirmRollback(id) {
-  openModal('确认撤销该批次？', `<p>将把该批次中已移动的文件按记录逐一恢复到原位置，并更新批次状态为「已撤销」。</p>
-    <p class="muted">若原位置已存在同名文件或文件被占用，对应条目会跳过并提示。此操作不会删除文件内容。</p>`,
+function confirmRollback(id, movedCount) {
+  const batch = (state.batches || []).find((b) => Number(b.id) === Number(id));
+  const count = Number(movedCount == null ? (batch ? batch.moved_count : 0) : movedCount) || 0;
+  const countHtml = count > 0
+    ? `将还原 <b>${count}</b> 个文件`
+    : '将按记录还原该批次中仍可撤回的文件';
+  openModal('确认撤销该批次？', `<p>${countHtml}，并在还原后自动清理本次归档产生的空目录。</p>
+    <p class="muted">原位置已有同名文件时会自动加「_还原_1」后缀，不会覆盖；文件被占用时会跳过并记录原因。此操作不会删除文件内容。</p>`,
     [
       { text: '取消', cls: 'ghost', onClick: closeModal },
       { text: '确认撤销', cls: 'danger', onClick: () => { closeModal(); doRollback(id); } },
     ]);
 }
 
+function onUndoLastClick() {
+  if (!state.lastBatchId) return;
+  confirmRollback(state.lastBatchId, state.lastBatchMoved);
+}
+
 async function doRollback(id) {
+  if (state.rollbackBusy) return;
+  setRollbackBusy(true);
   showLoading('正在撤销归档…');
+  let result = null;
+  let errorText = '';
   try {
     const res = await call('rollback', id);
     if (res && res.ok) {
-      toast(res.message || '撤销完成', res.remaining ? 'warn' : 'success', 3400);
-      await loadHistory();
+      result = res;
+      const hasFailed = Number(res.failed || 0) > 0;
+      toast(res.message || (hasFailed ? '归档已部分撤回' : '撤销完成'),
+        hasFailed ? 'warn' : 'success', 3600);
+      await refreshAfterRollback(id, res.remaining);
     } else {
-      toast((res && res.error) || '撤销失败', 'error');
+      errorText = (res && res.error) || '撤销失败';
     }
   } catch (e) {
-    toast('撤销失败：' + e.message, 'error');
+    errorText = '撤销失败：' + e.message;
   } finally {
     hideLoading();
+    setRollbackBusy(false);
   }
+  if (errorText) toast(errorText, 'error');
+  if (result) showRollbackOutcome(result);
+}
+
+/* 撤回后静默刷新批次、统计、分类分布与历史检索结果 */
+async function refreshAfterRollback(batchId, remaining) {
+  try {
+    const [b, s] = await Promise.all([call('list_batches'), call('get_stats')]);
+    if (b && b.ok) { state.batches = b.batches || []; renderBatches(); }
+    if (s && s.ok) { state.stats = s.stats; renderStats(); renderCharts(); }
+  } catch (e) { /* 刷新失败不影响撤回结果 */ }
+  if ($('#page-history').classList.contains('active')) {
+    if ($('#searchInput').value.trim()) await doSearch(true);
+    else await loadRecentFiles();
+  }
+  if (Number(state.lastBatchId) === Number(batchId)) {
+    const left = Number(remaining || 0);
+    if (left > 0) showUndoBanner(batchId, left);
+    else hideUndoBanner();
+  }
+}
+
+/* 批次撤回有失败或发生重名改名时，用弹窗列出具体文件与原因 */
+function showRollbackOutcome(res) {
+  const results = res.results || [];
+  const failed = results.filter((r) => r.status === 'rollback_failed');
+  const renamed = results.filter((r) => r.status === 'rolled_back' && r.renamed);
+  if (!failed.length && !renamed.length) return;
+
+  let html = '';
+  if (failed.length) {
+    html += `<div class="summary-grid">
+      <div class="summary-box"><div class="n" style="color:var(--ok)">${Number(res.restored || 0)}</div><div class="l">已还原</div></div>
+      <div class="summary-box"><div class="n" style="color:var(--bad)">${failed.length}</div><div class="l">未能撤回</div></div>
+      <div class="summary-box"><div class="n">${Number(res.remaining || 0)}</div><div class="l">仍留在归档位置</div></div>
+    </div>`;
+    html += `<p class="err-text">以下文件未能撤回：</p><ul style="padding-left:18px;margin:6px 0;">`;
+    failed.forEach((r) => {
+      html += `<li class="err-text">${esc(baseName(r.original_path) || '未知文件')} — ${esc(r.error || '未知原因')}</li>`;
+    });
+    html += '</ul>';
+    if (Number(res.remaining || 0) > 0) {
+      html += `<p class="muted">仍有文件留在归档位置，可在「历史与统计」中查看明细。</p>`;
+    }
+  }
+  if (renamed.length) {
+    html += `<p class="muted">以下文件的原位置已有同名文件，已自动加「_还原_N」后缀保存：</p><ul style="padding-left:18px;margin:6px 0;">`;
+    renamed.forEach((r) => {
+      html += `<li>${esc(baseName(r.original_path))} → ${esc(baseName(r.restored_path))}</li>`;
+    });
+    html += '</ul>';
+  }
+  openModal(failed.length ? '撤回结果' : '撤回完成', html, [
+    { text: '知道了', cls: 'primary', onClick: closeModal },
+  ]);
+}
+
+function onDetailAction(e) {
+  const btn = e.target.closest('[data-op-rollback]');
+  if (!btn || state.rollbackBusy) return;
+  doRollbackSingle(Number(btn.dataset.opRollback), Number(btn.dataset.batchId), btn);
+}
+
+/* 明细中的单文件撤回：成功后重新读取明细，实时显示已撤销 / 撤回失败 */
+async function doRollbackSingle(opId, batchId, btn) {
+  if (state.rollbackBusy) return;
+  setRollbackBusy(true);
+  btn.disabled = true;
+  btn.textContent = '撤回中…';
+  showLoading('正在撤回该文件…');
+  let message = '';
+  let type = 'success';
+  try {
+    const res = await call('rollback_single_operation', opId);
+    if (res && res.ok) {
+      const item = (res.results || [])[0] || {};
+      const name = baseName(item.original_path || '');
+      if (Number(res.restored || 0) > 0) {
+        message = `已成功还原 1 个文件${name ? '：' + name : ''}`;
+        if (item.renamed) {
+          message += `（原位置有同名文件，已保存为「${baseName(item.restored_path)}」）`;
+        }
+      } else {
+        type = 'error';
+        message = `未能撤回${name ? '「' + name + '」' : '该文件'}：${item.error || res.message || '未知原因'}`;
+      }
+      await refreshAfterRollback(batchId, res.remaining);
+    } else {
+      type = 'error';
+      message = (res && res.error) || '撤回失败';
+    }
+  } catch (e) {
+    type = 'error';
+    message = '撤回失败：' + e.message;
+  } finally {
+    hideLoading();
+    setRollbackBusy(false);
+  }
+  toast(message, type, type === 'error' ? 6000 : 4000);
+  await showBatchDetail(batchId);
 }
 
 function confirmDelete(id) {
@@ -808,7 +981,15 @@ async function doDeleteBatch(id) {
   showLoading('删除中…');
   try {
     const res = await call('delete_batch', id);
-    if (res && res.ok) { toast('历史记录已删除', 'success'); await loadHistory(); }
+    if (res && res.ok) {
+      toast('历史记录已删除', 'success');
+      if (Number(state.lastBatchId) === Number(id)) {
+        state.lastBatchId = null;
+        state.lastBatchMoved = 0;
+        hideUndoBanner();
+      }
+      await loadHistory();
+    }
     else toast((res && res.error) || '删除失败', 'error');
   } catch (e) {
     toast('删除失败：' + e.message, 'error');

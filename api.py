@@ -296,6 +296,10 @@ class Api:
         return organizer.rollback_batch(int(batch_id))
 
     @api_method
+    def rollback_single_operation(self, op_id):
+        return organizer.rollback_single_operation(int(op_id))
+
+    @api_method
     def delete_batch(self, batch_id):
         db.delete_batch(int(batch_id))
         return {"ok": True}

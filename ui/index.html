@@ -60,7 +60,7 @@
       <div class="sidebar-foot">
         <div class="ai-status" id="aiStatus"><span class="dot"></span><span class="txt">检测中…</span></div>
         <div class="offline-tip" id="offlineTip">数据本地存储 · SQLite</div>
-          <div class="version"><span>个人标志性成果</span><b>v1.3.1</b></div>
+      <div class="version"><span>个人标志性成果</span><b>v1.3.2</b></div>
       </div>
     </aside>
 
@@ -169,6 +169,16 @@
           <div class="ai-banner hidden" id="aiBanner">
             <div class="ai-banner-left"><svg><use href="#i-alert"></use></svg><span id="aiBannerText"></span></div>
             <button class="btn warn sm" id="btnFallback">降级为仅按本地规则整理</button>
+          </div>
+
+          <div class="undo-banner hidden" id="undoBanner" role="status">
+            <div class="undo-banner-left">
+              <svg><use href="#i-undo"></use></svg>
+              <span id="undoBannerText"></span>
+            </div>
+            <button class="btn danger sm" id="btnUndoLast">
+              <svg><use href="#i-undo"></use></svg>撤销本次归档
+            </button>
           </div>
 
           <div class="scan-info" id="scanInfo"></div>

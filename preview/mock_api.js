@@ -48,10 +48,36 @@
     { file_id: 'f1007', target_folder: '待人工确认', new_filename: '现场照片_扫描件.jpg', is_duplicate: false, duplicate_group: '', reason: '纯图片无摘要，需人工确认' },
   ];
   const batches = [
-    { id: 5, created_at: '2026-12-01 10:22:31', folder_path: 'D:\\演示\\杂乱文件夹', folder_alias: '演示资料', total_files: 8, moved_count: 8, status: 'applied' },
-    { id: 4, created_at: '2026-11-29 16:05:12', folder_path: 'C:\\Users\\ycm\\Downloads', folder_alias: '下载目录', total_files: 12, moved_count: 11, status: 'applied' },
-    { id: 3, created_at: '2026-11-28 09:40:07', folder_path: 'D:\\课程资料', folder_alias: '课程资料', total_files: 6, moved_count: 6, status: 'rolled_back' },
+    { id: 5, created_at: '2026-12-01 10:22:31', folder_path: 'D:\\演示\\杂乱文件夹', folder_alias: '演示资料', total_files: 8, moved_count: 6, status: 'applied' },
+    { id: 4, created_at: '2026-11-29 16:05:12', folder_path: 'C:\\Users\\ycm\\Downloads', folder_alias: '下载目录', total_files: 12, moved_count: 3, status: 'partially_rolled_back' },
+    { id: 3, created_at: '2026-11-28 09:40:07', folder_path: 'D:\\课程资料', folder_alias: '课程资料', total_files: 6, moved_count: 0, status: 'rolled_back' },
   ];
+  const makeOps = (batchId, statuses) => statuses.map((status, i) => ({
+    id: batchId * 100 + i + 1,
+    batch_id: batchId,
+    original_path: scanFiles[i].path,
+    new_path: 'D:\\演示\\杂乱文件夹\\' + items[i].target_folder + '\\' + items[i].new_filename,
+    ai_category: items[i].target_folder,
+    ai_reason: items[i].reason,
+    op_status: status,
+    error_msg: status === 'rollback_failed' ? '文件正在被其他程序占用，无法撤回' : '',
+  }));
+  const opsByBatch = {
+    5: makeOps(5, ['moved', 'moved', 'moved', 'moved', 'moved', 'moved']),
+    4: makeOps(4, ['rolled_back', 'rolled_back', 'rollback_failed', 'moved', 'moved', 'moved']),
+    3: makeOps(3, ['rolled_back', 'rolled_back', 'rolled_back', 'rolled_back', 'rolled_back', 'rolled_back']),
+  };
+  const syncMockBatch = (batchId) => {
+    const batch = batches.find((b) => b.id === Number(batchId));
+    const ops = opsByBatch[batchId] || [];
+    if (!batch) return;
+    const moved = ops.filter((o) => o.op_status === 'moved').length;
+    const failed = ops.filter((o) => o.op_status === 'rollback_failed').length;
+    batch.moved_count = moved;
+    if (moved === 0 && failed === 0) batch.status = 'rolled_back';
+    else if (ops.some((o) => o.op_status === 'rolled_back') || failed) batch.status = 'partially_rolled_back';
+    else batch.status = 'applied';
+  };
   const ruleStore = [
     { id: 1, pattern: '发票', match_type: 'keyword', target_folder: '发票凭证', enabled: 1 },
   ];
@@ -99,7 +125,11 @@
       },
       get_stats: () => p({ ok: true, stats: STATS }),
       list_batches: () => p({ ok: true, batches: batches }),
-      batch_detail: (id) => p({ ok: true, batch: { id: id, created_at: '2026-12-01 10:22:31' }, operations: items.slice(0, 6).map((it, i) => ({ original_path: scanFiles[i].path, ai_category: it.target_folder, op_status: 'moved' })) }),
+      batch_detail: (id) => p({
+        ok: true,
+        batch: batches.find((b) => b.id === Number(id)) || { id: id, created_at: '2026-12-01 10:22:31' },
+        operations: (opsByBatch[id] || []).map((o) => ({ ...o })),
+      }),
       search_operations: (kw) => p({ ok: true, results: scanFiles.slice(0, 4).map((f) => ({ name: f.name, path: f.path, ai_category: '文档资料', new_path: f.path })) }),
       search: (kw, limit) => {
         const base = scanFiles.map((f, i) => ({
@@ -159,6 +189,7 @@
       generate_samples: () => p({ ok: true, folder: 'C:\\Temp\\示例', created: FILES.map((f) => f[0]), errors: [] }),
       execute_archive: (folderId, folderPath, selected) => {
         const list = Array.isArray(selected) ? selected : [];
+        const newId = Math.max(0, ...batches.map((b) => b.id)) + 1;
         const results = list.map((it) => {
           if (String(it.path || '').indexOf('现场照片') >= 0) {
             return { original_path: it.path, new_path: '', status: 'failed', error: '文件正在被其他程序占用或无权限，已跳过' };
@@ -166,9 +197,62 @@
           return { original_path: it.path, new_path: folderPath + '\\' + it.target_folder + '\\' + it.new_filename, status: 'moved', error: '' };
         });
         const failed = results.filter((r) => r.status === 'failed').length;
-        return p({ ok: true, batch_id: 6, moved: list.length - failed, failed, total: list.length, results });
+        const moved = list.length - failed;
+        opsByBatch[newId] = list.map((it, i) => ({
+          id: newId * 100 + i + 1,
+          batch_id: newId,
+          original_path: it.path,
+          new_path: results[i].new_path,
+          ai_category: it.target_folder,
+          ai_reason: it.ai_reason || '',
+          op_status: results[i].status,
+          error_msg: results[i].error || '',
+        }));
+        batches.unshift({
+          id: newId, created_at: '2026-12-01 10:25:00', folder_path: folderPath,
+          folder_alias: String(folderPath || '').split(/[\\/]/).pop(), total_files: list.length,
+          moved_count: moved, status: 'applied',
+        });
+        return p({ ok: true, batch_id: newId, moved, failed, total: list.length, results });
       },
-      rollback: () => p({ ok: true, restored: 8, failed: 0 }),
+      rollback: (id) => {
+        const batch = batches.find((b) => b.id === Number(id));
+        if (!batch) return p({ ok: false, error: '批次不存在' });
+        if (batch.status === 'rolled_back') return p({ ok: false, error: '该批次已撤销，无需重复操作' });
+        const results = [];
+        (opsByBatch[id] || []).forEach((op) => {
+          if (op.op_status !== 'moved') return;
+          op.op_status = 'rolled_back';
+          results.push({
+            op_id: op.id, status: 'rolled_back', original_path: op.original_path,
+            restored_path: op.original_path, renamed: false, error: '',
+          });
+        });
+        syncMockBatch(id);
+        const restored = results.length;
+        const failed = (opsByBatch[id] || []).filter((o) => o.op_status === 'rollback_failed').length;
+        return p({
+          ok: true, restored, failed, remaining: batch.moved_count, status: batch.status,
+          results, cleaned_dirs: [], message: failed ? '已部分撤回' : '已成功还原 ' + restored + ' 个文件',
+        });
+      },
+      rollback_single_operation: (opId) => {
+        let target = null;
+        Object.keys(opsByBatch).forEach((key) => {
+          const op = opsByBatch[key].find((o) => o.id === Number(opId));
+          if (op) target = op;
+        });
+        if (!target) return p({ ok: false, error: '该文件操作记录不存在' });
+        if (target.op_status !== 'moved') return p({ ok: false, error: '该文件当前不是可撤回状态（可能已撤回或处理失败）' });
+        target.op_status = 'rolled_back';
+        syncMockBatch(target.batch_id);
+        const batch = batches.find((b) => b.id === target.batch_id);
+        return p({
+          ok: true, restored: 1, failed: 0, remaining: batch.moved_count, status: batch.status,
+          results: [{ op_id: target.id, status: 'rolled_back', original_path: target.original_path, restored_path: target.original_path, renamed: false, error: '' }],
+          cleaned_dirs: [], message: '已成功还原 1 个文件',
+        });
+      },
       delete_batch: () => p({ ok: true }),
       open_file: () => p({ ok: true }),
       reveal_file: () => p({ ok: true }),

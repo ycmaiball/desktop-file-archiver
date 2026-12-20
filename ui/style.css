@@ -372,6 +372,17 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
 }
 .ai-banner-left { display: flex; align-items: center; gap: 10px; }
 .ai-banner-left svg { color: var(--amber); flex: 0 0 auto; }
+
+/* ---------- 最近一次归档的即时撤回条 ---------- */
+.undo-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  background: var(--ok-soft); border: 1px solid #c5dbd0; border-left: 3px solid var(--ok);
+  border-radius: 2px; padding: 12px 16px; margin-bottom: 14px; color: var(--ink-2); font-size: 13px;
+}
+.undo-banner-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.undo-banner-left svg { color: var(--ok); flex: 0 0 auto; }
+.undo-banner b { font-family: var(--font-num); font-size: 16px; color: var(--cinnabar); margin: 0 2px; }
+.undo-banner .btn { flex: 0 0 auto; white-space: nowrap; }
 .scan-info { font-size: 11.5px; color: var(--muted); margin: 0 2px 10px; letter-spacing: .03em; }
 
 /* ---------- 自然语言整理指令 ---------- */
@@ -498,6 +509,7 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
 .status-badge::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .status-badge.applied { background: var(--ok-soft); color: var(--ok); border-color: #c5dbd0; }
 .status-badge.rolled_back { background: #f0eee7; color: #6c6557; border-color: #d9d2c2; }
+.status-badge.partially_rolled_back { background: var(--amber-soft); color: #8a5a18; border-color: #e2c9a0; }
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .mini-btn {
   border: 1px solid var(--line); background: transparent; border-radius: 2px;
@@ -729,6 +741,7 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
   padding: 8px 10px; border-bottom: 2px solid var(--ink); background: var(--panel);
 }
 .modal-body .detail-table td { padding: 8px 10px; border-bottom: 1px solid var(--line-2); word-break: break-all; vertical-align: top; }
+.modal-body .detail-table .mini-btn { padding: 3px 8px; white-space: nowrap; }
 .modal-body .ok-text, .ok-text { color: var(--ok); font-weight: 600; }
 .modal-body .err-text, .err-text { color: var(--bad); font-weight: 600; }
 .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }

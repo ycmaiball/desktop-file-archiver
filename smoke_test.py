@@ -257,6 +257,165 @@ def main():
               ai_res["ok"] is False and "AI 服务连接失败" in (ai_res.get("error") or "")
               and "请求超时" in (ai_res.get("error") or ""))
 
+        # 7.9.1 整批撤回：缺失文件、同名冲突、占用、父目录重建、空目录清理、部分撤销
+        rb_root = os.path.join(workdir, "rollback_case")
+        os.makedirs(os.path.join(rb_root, "旧目录"), exist_ok=True)
+        rb_sources = {
+            "ok1": os.path.join(rb_root, "ok1.txt"),
+            "ok2": os.path.join(rb_root, "ok2.txt"),
+            "missing": os.path.join(rb_root, "missing.txt"),
+            "locked": os.path.join(rb_root, "locked.txt"),
+            "conflict": os.path.join(rb_root, "conflict.txt"),
+            "recreate": os.path.join(rb_root, "旧目录", "recreate.txt"),
+        }
+        for p in rb_sources.values():
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("rollback case")
+        rb_folder = db.upsert_folder(rb_root, "撤回测试")
+        rb_targets = [
+            ("ok1", "文档资料", "ok1.txt"),
+            ("ok2", "文档资料", "ok2.txt"),
+            ("missing", "丢失目录", "missing.txt"),
+            ("locked", "占用目录", "locked.txt"),
+            ("conflict", "冲突目录", "conflict.txt"),
+            ("recreate", "重建/子目录", "recreate.txt"),
+        ]
+        rb_items = [{
+            "path": rb_sources[key], "target_folder": folder, "new_filename": name,
+            "ai_category": folder, "ai_reason": "整批撤回测试",
+            "is_duplicate": 0, "duplicate_group": "",
+        } for key, folder, name in rb_targets]
+        rb_exec = organizer.execute_archive(rb_folder["id"], rb_root, rb_items)
+        rb_ops = db.list_operations(rb_exec["batch_id"])
+        check("撤回测试归档 6 个文件", rb_exec["ok"] and rb_exec["moved"] == 6,
+              f"moved={rb_exec['moved']}, failed={rb_exec['failed']}")
+
+        rb_by_name = {os.path.basename(o["original_path"]): o for o in rb_ops}
+        # 用户手动删除了一个已归档文件
+        os.remove(rb_by_name["missing.txt"]["new_path"])
+        # 原位置后来出现同名文件
+        with open(rb_by_name["conflict.txt"]["original_path"], "w", encoding="utf-8") as f:
+            f.write("后来出现的同名文件")
+        # 原文件所在父目录被用户删除
+        os.rmdir(os.path.dirname(rb_sources["recreate"]))
+
+        original_rb_move = organizer.shutil.move
+
+        def rb_fake_move(src, dst, *args, **kwargs):
+            if os.path.basename(src) == "locked.txt":
+                raise PermissionError("文件被其他程序占用")
+            return original_rb_move(src, dst, *args, **kwargs)
+
+        organizer.shutil.move = rb_fake_move
+        try:
+            rb_partial = organizer.rollback_batch(rb_exec["batch_id"])
+        finally:
+            organizer.shutil.move = original_rb_move
+
+        moved_ids = sorted(o["id"] for o in rb_ops if o["op_status"] == "moved")
+        check("整批撤回按明细 ID 倒序执行",
+              [r["id"] for r in rb_partial["results"]] == list(reversed(moved_ids)))
+        check("整批撤回成功/失败计数正确",
+              rb_partial["ok"] and rb_partial["restored"] == 4 and rb_partial["failed"] == 2,
+              f"restored={rb_partial['restored']}, failed={rb_partial['failed']}")
+        check("部分成功时批次状态为 partially_rolled_back",
+              db.get_batch(rb_exec["batch_id"])["status"] == "partially_rolled_back")
+
+        rb_after = {o["id"]: o for o in db.list_operations(rb_exec["batch_id"])}
+        missing_failed = rb_after[rb_by_name["missing.txt"]["id"]]
+        check("已丢失的目标文件标记 rollback_failed 并记录原因",
+              missing_failed["op_status"] == "rollback_failed"
+              and missing_failed["error_msg"] == "目标文件已不存在或已被移动")
+        locked_failed = rb_after[rb_by_name["locked.txt"]["id"]]
+        check("被占用文件标记 rollback_failed 且不中断其余文件",
+              locked_failed["op_status"] == "rollback_failed"
+              and locked_failed["error_msg"] == "文件正在被其他程序占用，无法撤回"
+              and os.path.exists(locked_failed["new_path"]))
+
+        conflict_item = next(r for r in rb_partial["results"]
+                             if r["id"] == rb_by_name["conflict.txt"]["id"])
+        check("撤回遇同名文件自动使用 _还原_1 后缀",
+              conflict_item["status"] == "rolled_back" and conflict_item["renamed"]
+              and os.path.basename(conflict_item["restored_path"]) == "conflict_还原_1.txt")
+        with open(rb_sources["conflict"], encoding="utf-8") as f:
+            check("同名冲突撤回不覆盖原位置文件", f.read() == "后来出现的同名文件")
+        check("原文件父目录被删后自动重建",
+              os.path.isdir(os.path.dirname(rb_sources["recreate"]))
+              and os.path.exists(rb_sources["recreate"]))
+        check("撤回后清理本次归档留下的空目录",
+              not os.path.exists(os.path.join(rb_root, "文档资料"))
+              and not os.path.exists(os.path.join(rb_root, "丢失目录"))
+              and not os.path.exists(os.path.join(rb_root, "冲突目录"))
+              and not os.path.exists(os.path.join(rb_root, "重建")))
+        check("含未撤回文件的目录不会被误删",
+              os.path.isdir(os.path.join(rb_root, "占用目录"))
+              and os.path.exists(os.path.join(rb_root, "占用目录", "locked.txt")))
+        db.delete_batch(rb_exec["batch_id"])
+        db.delete_folder(rb_folder["id"])
+
+        # 7.9.2 单文件撤回：部分撤回、重复撤回拦截、同名冲突、缺失文件、全部撤回同步批次
+        single_root = os.path.join(workdir, "rollback_single_case")
+        os.makedirs(single_root, exist_ok=True)
+        single_names = ["single_a.txt", "single_b.txt", "single_c.txt"]
+        for name in single_names:
+            with open(os.path.join(single_root, name), "w", encoding="utf-8") as f:
+                f.write("single rollback")
+        single_folder = db.upsert_folder(single_root, "单文件撤回测试")
+        single_exec = organizer.execute_archive(single_folder["id"], single_root, [{
+            "path": os.path.join(single_root, name), "target_folder": "分类",
+            "new_filename": name, "ai_category": "分类", "ai_reason": "单文件撤回测试",
+            "is_duplicate": 0, "duplicate_group": "",
+        } for name in single_names])
+        single_ops = sorted(db.list_operations(single_exec["batch_id"]), key=lambda o: o["id"])
+        single_ops_by_name = {os.path.basename(o["original_path"]): o for o in single_ops}
+
+        single_a = organizer.rollback_single_operation(single_ops_by_name["single_a.txt"]["id"])
+        check("单文件撤回成功并同步批次为部分撤销",
+              single_a["ok"] and single_a["restored"] == 1
+              and db.get_batch(single_exec["batch_id"])["status"] == "partially_rolled_back"
+              and db.get_operation(single_ops_by_name["single_a.txt"]["id"])["op_status"] == "rolled_back")
+        repeated = organizer.rollback_single_operation(single_ops_by_name["single_a.txt"]["id"])
+        check("重复撤回同一文件被拒绝", repeated["ok"] is False and "无法撤回" in repeated["error"])
+
+        with open(os.path.join(single_root, "single_b.txt"), "w", encoding="utf-8") as f:
+            f.write("单文件撤回时的同名文件")
+        single_b = organizer.rollback_single_operation(single_ops_by_name["single_b.txt"]["id"])
+        single_b_item = single_b["results"][0]
+        check("单文件撤回遇同名使用 _还原_1",
+              single_b["restored"] == 1 and single_b_item["renamed"]
+              and os.path.basename(single_b_item["restored_path"]) == "single_b_还原_1.txt")
+        with open(os.path.join(single_root, "single_b.txt"), encoding="utf-8") as f:
+            check("单文件撤回不覆盖同名文件", f.read() == "单文件撤回时的同名文件")
+
+        os.remove(single_ops_by_name["single_c.txt"]["new_path"])
+        single_c = organizer.rollback_single_operation(single_ops_by_name["single_c.txt"]["id"])
+        single_c_item = single_c["results"][0]
+        check("单文件撤回遇目标丢失标记失败并返回原因",
+              single_c["ok"] and single_c["restored"] == 0 and single_c_item["status"] == "rollback_failed"
+              and single_c_item["error"] == "目标文件已不存在或已被移动"
+              and db.get_operation(single_ops_by_name["single_c.txt"]["id"])["op_status"] == "rollback_failed")
+        check("单文件撤回后清理空分类目录",
+              not os.path.exists(os.path.join(single_root, "分类")))
+
+        single_d_path = os.path.join(single_root, "single_d.txt")
+        with open(single_d_path, "w", encoding="utf-8") as f:
+            f.write("single all rollback")
+        single_d_exec = organizer.execute_archive(single_folder["id"], single_root, [{
+            "path": single_d_path, "target_folder": "单文件分类", "new_filename": "single_d.txt",
+            "ai_category": "单文件分类", "ai_reason": "单文件全部撤回测试",
+            "is_duplicate": 0, "duplicate_group": "",
+        }])
+        single_d_op = db.list_operations(single_d_exec["batch_id"])[0]
+        single_d = organizer.rollback_single_operation(single_d_op["id"])
+        check("批次内全部 moved 撤回后自动同步为 rolled_back",
+              single_d["ok"] and single_d["restored"] == 1
+              and single_d["status"] == "rolled_back"
+              and db.get_batch(single_d_exec["batch_id"])["status"] == "rolled_back"
+              and os.path.exists(single_d_path))
+        db.delete_batch(single_exec["batch_id"])
+        db.delete_batch(single_d_exec["batch_id"])
+        db.delete_folder(single_folder["id"])
+
         # 7.10 删除目录记录时级联清理批次与明细
         cascade_folder = db.upsert_folder(os.path.join(workdir, "cascade"), "级联测试")
         cascade_batch = db.create_batch(cascade_folder["id"], 1)

@@ -74,6 +74,20 @@ def ensure_unique_path(dest: str) -> str:
         i += 1
 
 
+def ensure_restore_path(original: str) -> str:
+    """原位置已有同名文件时，返回带 `_还原_N` 后缀的可用路径，绝不覆盖。"""
+    if not os.path.exists(original):
+        return original
+    directory, filename = os.path.split(original)
+    stem, ext = os.path.splitext(filename)
+    i = 1
+    while True:
+        candidate = os.path.join(directory, f"{stem}_还原_{i}{ext}")
+        if not os.path.exists(candidate):
+            return candidate
+        i += 1
+
+
 def _within(base: str, path: str) -> bool:
     """判断路径是否位于 base 内（解析符号链接并忽略 Windows 大小写差异）。"""
     try:
@@ -179,74 +193,240 @@ def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
     }
 
 
+def _archive_dirs_for(new_path: str, folder_root: str) -> set:
+    """收集归档文件所在目录及其全部祖先目录（不包含整理根目录）。"""
+    dirs = set()
+    if not new_path or not folder_root:
+        return dirs
+    root = os.path.abspath(folder_root)
+    d = os.path.dirname(os.path.abspath(new_path))
+    while d and _within(root, d) and os.path.normcase(d) != os.path.normcase(root):
+        dirs.add(d)
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return dirs
+
+
+def _remove_empty_dirs(dirs: set, folder_root: str) -> list:
+    """自底向上删除整理根目录内的空子目录；非空或根目录本身绝不删除。"""
+    removed = []
+    if not dirs or not folder_root:
+        return removed
+    root = os.path.abspath(folder_root)
+    for d in sorted(dirs, key=lambda p: p.count(os.sep), reverse=True):
+        try:
+            if not os.path.isdir(d):
+                continue
+            if not _within(root, d) or os.path.normcase(os.path.abspath(d)) == os.path.normcase(root):
+                continue
+            if not os.listdir(d):
+                os.rmdir(d)
+                removed.append(d)
+        except OSError:
+            # 清理失败不影响撤回结果，目录留待用户后续处理
+            continue
+    return removed
+
+
+def _sync_batch_status(batch_id: int, batch: dict = None) -> dict:
+    """根据明细状态同步批次状态，并返回剩余 moved / 已撤回 / 撤回失败数量。"""
+    ops = db.list_operations(batch_id)
+    moved = sum(1 for o in ops if o["op_status"] == "moved")
+    restored = sum(1 for o in ops if o["op_status"] == "rolled_back")
+    failed = sum(1 for o in ops if o["op_status"] == "rollback_failed")
+
+    if moved == 0 and failed == 0:
+        status = "rolled_back"          # 本轮全部成功
+    elif restored > 0 and (moved > 0 or failed > 0):
+        status = "partially_rolled_back"  # 部分成功，剩余或失败条目仍可查看
+    else:
+        status = "applied"             # 没有任何文件撤回成功
+
+    batch = batch or db.get_batch(batch_id)
+    db.finish_batch(batch_id, batch["success_count"] if batch else 0, status)
+    return {"status": status, "moved": moved, "restored": restored, "failed": failed}
+
+
+def _restore_operation(op: dict, folder_root: str) -> dict:
+    """撤回单条明细。所有文件系统异常都转为 rollback_failed，不向上抛出。"""
+    new_path = (op.get("new_path") or "").strip()
+    original = (op.get("original_path") or "").strip()
+    result = {
+        "id": op["id"],
+        "original_path": original,
+        "new_path": new_path,
+        "restored_path": "",
+        "renamed": False,
+        "status": "rollback_failed",
+        "error": "",
+    }
+
+    if not new_path or not os.path.exists(new_path):
+        msg = "目标文件已不存在或已被移动"
+        db.update_operation_status(op["id"], "rollback_failed", msg)
+        result["error"] = msg
+        return result
+    if not os.path.isfile(new_path):
+        msg = "目标路径不是文件，无法撤回"
+        db.update_operation_status(op["id"], "rollback_failed", msg)
+        result["error"] = msg
+        return result
+    if not original:
+        msg = "原始路径为空，无法撤回"
+        db.update_operation_status(op["id"], "rollback_failed", msg)
+        result["error"] = msg
+        return result
+
+    # 极端情况下文件已经在原位置：视为已还原，不重复移动
+    try:
+        if os.path.normcase(os.path.realpath(new_path)) == os.path.normcase(os.path.realpath(original)):
+            db.update_operation_status(op["id"], "rolled_back", "")
+            result.update(status="rolled_back", restored_path=new_path)
+            return result
+    except OSError:
+        pass
+
+    try:
+        # 原目录可能在归档后被用户删除，撤回前自动重建
+        parent = os.path.dirname(original)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+
+        dest = ensure_restore_path(original)
+        renamed = os.path.normcase(os.path.abspath(dest)) != os.path.normcase(os.path.abspath(original))
+        shutil.move(new_path, dest)
+        note = ""
+        if renamed:
+            note = f"原位置已存在同名文件，已恢复为「{os.path.basename(dest)}」"
+        db.update_operation_status(op["id"], "rolled_back", note)
+        result.update(status="rolled_back", restored_path=dest, renamed=renamed)
+        return result
+    except PermissionError:
+        msg = "文件正在被其他程序占用，无法撤回"
+        db.update_operation_status(op["id"], "rollback_failed", msg)
+        result["error"] = msg
+        return result
+    except OSError as e:
+        msg = f"撤回失败：{e}"
+        db.update_operation_status(op["id"], "rollback_failed", msg)
+        result["error"] = msg
+        return result
+    except Exception as e:  # 兜底：单个文件异常绝不中断整批
+        msg = f"撤回失败：{e}"
+        db.update_operation_status(op["id"], "rollback_failed", msg)
+        result["error"] = msg
+        return result
+
+
+def _batch_root(batch: dict, ops: list) -> str:
+    """取得批次对应的整理根目录；目录记录缺失时回退到首条原始路径的父目录。"""
+    root = batch.get("folder_path") if batch else ""
+    if not root and ops:
+        root = os.path.dirname(os.path.abspath(ops[0]["original_path"]))
+    return os.path.abspath(root) if root else ""
+
+
 def rollback_batch(batch_id: int) -> dict:
-    """一键撤销：把 new_path 逐一还原到 original_path，并清理产生的空目录。"""
+    """一键撤销：按 ID 倒序把 new_path 还原到 original_path，并清理空子目录。"""
     batch = db.get_batch(batch_id)
     if not batch:
         return {"ok": False, "error": "批次不存在"}
     if batch["status"] == "rolled_back":
         return {"ok": False, "error": "该批次已撤销，无需重复操作"}
 
-    ops = [o for o in db.list_operations(batch_id) if o["op_status"] == "moved"]
-    if not ops:
-        db.finish_batch(batch_id, batch["success_count"], "rolled_back")
-        return {"ok": True, "restored": 0, "failed": 0, "remaining": 0, "message": "该批次没有可撤销的文件"}
-
-    folder_root = os.path.abspath(
-        batch.get("folder_path") or (os.path.dirname(os.path.abspath(ops[0]["original_path"])) if ops else "")
+    # 只处理仍处于 moved 的记录；ID 倒序保证后归档的文件先还原
+    ops = sorted(
+        [o for o in db.list_operations(batch_id) if o["op_status"] == "moved"],
+        key=lambda o: o["id"],
+        reverse=True,
     )
-    restored = failed = 0
+    if not ops:
+        state = _sync_batch_status(batch_id, batch)
+        return {
+            "ok": True, "restored": 0, "failed": 0, "remaining": state["moved"],
+            "status": state["status"], "results": [], "cleaned_dirs": [],
+            "message": "该批次没有可撤销的文件",
+        }
+
+    folder_root = _batch_root(batch, ops)
+    results = []
     touched_dirs = set()
+    restored = failed = renamed = 0
 
     for op in ops:
-        new_path = op["new_path"]
-        original = op["original_path"]
-        if not new_path or not os.path.exists(new_path):
-            db.update_operation_status(op["id"], "moved", "目标文件已不存在，无法恢复")
-            failed += 1
-            continue
-        try:
-            parent = os.path.dirname(original)
-            os.makedirs(parent, exist_ok=True)
-            if os.path.exists(original):
-                db.update_operation_status(op["id"], "moved", "原位置已存在同名文件，跳过恢复")
-                failed += 1
-                continue
-            shutil.move(new_path, original)
-            db.update_operation_status(op["id"], "rolled_back", "")
-            # 记录新路径的所有祖先目录，回滚后自底向上清理空目录
-            d = os.path.dirname(os.path.abspath(new_path))
-            while d and _within(folder_root, d) and os.path.normcase(d) != os.path.normcase(folder_root):
-                touched_dirs.add(d)
-                parent = os.path.dirname(d)
-                if parent == d:
-                    break
-                d = parent
+        # 即使目标文件已经丢失，也尝试清理其残留的空归档目录
+        touched_dirs |= _archive_dirs_for(op.get("new_path") or "", folder_root)
+        item = _restore_operation(op, folder_root)
+        results.append(item)
+        if item["status"] == "rolled_back":
             restored += 1
-        except PermissionError:
-            db.update_operation_status(op["id"], "moved", "文件被占用或无权限，恢复失败")
-            failed += 1
-        except OSError as e:
-            db.update_operation_status(op["id"], "moved", f"恢复失败：{e}")
+            if item.get("renamed"):
+                renamed += 1
+        else:
             failed += 1
 
-    # 清理因归档而新建、现已为空的子目录（自底向上）
-    for d in sorted(touched_dirs, key=lambda p: p.count(os.sep), reverse=True):
-        try:
-            if os.path.isdir(d) and not os.listdir(d) and (not folder_root or _within(folder_root, d)) and os.path.abspath(d) != os.path.abspath(folder_root):
-                os.rmdir(d)
-        except OSError:
-            pass
+    cleaned = _remove_empty_dirs(touched_dirs, folder_root)
+    state = _sync_batch_status(batch_id, batch)
 
-    remaining = len([o for o in db.list_operations(batch_id) if o["op_status"] == "moved"])
-    status = "rolled_back" if remaining == 0 else "applied"
-    db.finish_batch(batch_id, batch["success_count"], status)
+    parts = []
+    parts.append(f"已成功还原 {restored} 个文件" if restored else "没有文件被还原")
+    if failed:
+        parts.append(f"{failed} 个未能撤回")
+    if renamed:
+        parts.append(f"{renamed} 个因重名以「_还原_N」保存")
+    if cleaned:
+        parts.append(f"清理 {len(cleaned)} 个空目录")
+    message = "，".join(parts)
 
     return {
         "ok": True,
         "restored": restored,
         "failed": failed,
-        "remaining": remaining,
-        "status": status,
-        "message": "撤销完成" if remaining == 0 else f"已恢复 {restored} 个，仍有 {remaining} 个未能恢复",
+        "remaining": state["moved"],
+        "status": state["status"],
+        "results": results,
+        "cleaned_dirs": cleaned,
+        "message": message,
+    }
+
+
+def rollback_single_operation(op_id: int) -> dict:
+    """撤回单条归档记录；成功后若批次下所有 moved 均已撤回，则同步批次为 rolled_back。"""
+    op = db.get_operation(op_id)
+    if not op:
+        return {"ok": False, "error": "操作记录不存在"}
+    batch = db.get_batch(op["batch_id"])
+    if not batch:
+        return {"ok": False, "error": "批次不存在"}
+    if op["op_status"] != "moved":
+        return {"ok": False, "error": "该文件当前状态无法撤回（可能已被撤回或原本未移动）"}
+
+    folder_root = _batch_root(batch, [op])
+    touched_dirs = _archive_dirs_for(op.get("new_path") or "", folder_root)
+    item = _restore_operation(op, folder_root)
+    cleaned = _remove_empty_dirs(touched_dirs, folder_root)
+    state = _sync_batch_status(op["batch_id"], batch)
+
+    restored = 1 if item["status"] == "rolled_back" else 0
+    failed = 1 - restored
+    if restored:
+        message = "已成功还原 1 个文件"
+        if item.get("renamed"):
+            message += f"（原位置同名，已保存为「{os.path.basename(item['restored_path'])}」）"
+    else:
+        message = f"撤回失败：{item.get('error') or '未知原因'}"
+    if cleaned:
+        message += f"，清理 {len(cleaned)} 个空目录"
+
+    return {
+        "ok": True,
+        "restored": restored,
+        "failed": failed,
+        "remaining": state["moved"],
+        "status": state["status"],
+        "results": [item],
+        "cleaned_dirs": cleaned,
+        "message": message,
     }

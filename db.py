@@ -326,6 +326,13 @@ def list_operations(batch_id: int) -> list:
         return [_row_to_dict(r) for r in rows]
 
 
+def get_operation(op_id: int) -> dict:
+    """按明细 ID 读取单条归档记录，供单文件撤回使用。"""
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM file_operations WHERE id = ?", (int(op_id),)).fetchone()
+        return _row_to_dict(row)
+
+
 def update_operation_status(op_id: int, op_status: str, error_msg: str = "") -> None:
     with _lock, get_conn() as conn:
         conn.execute(
