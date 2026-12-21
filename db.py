@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS file_operations (
     duplicate_group TEXT DEFAULT '',
     op_status       TEXT DEFAULT 'moved',
     error_msg       TEXT DEFAULT '',
+    -- 归档前 AI 给出的原始建议目录，用于事后识别人工纠偏（偏好自学习）
+    ai_original_folder TEXT DEFAULT '',
     FOREIGN KEY (batch_id) REFERENCES archive_batches(id)
 );
 
@@ -109,6 +111,11 @@ def init_db() -> None:
     """初始化数据库结构与默认配置（幂等，可重复调用）。"""
     with _lock, get_conn() as conn:
         conn.executescript(SCHEMA)
+        # 兼容旧版数据库：file_operations 增加“AI 原始建议目录”列。
+        # 偏好自学习依赖这一列找出被用户手动改过分类的文件，但旧库没有该列。
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(file_operations)").fetchall()}
+        if "ai_original_folder" not in cols:
+            conn.execute("ALTER TABLE file_operations ADD COLUMN ai_original_folder TEXT DEFAULT ''")
         for key, value in DEFAULT_SETTINGS.items():
             conn.execute(
                 "INSERT OR IGNORE INTO app_settings(key, value) VALUES(?, ?)",
@@ -226,6 +233,50 @@ def add_rule(pattern: str, match_type: str, target_folder: str, enabled: int = 1
         return _row_to_dict(row)
 
 
+def rule_exists(pattern: str, match_type: str, target_folder: str) -> bool:
+    """判断库中是否已有完全相同的规则（忽略英文大小写，避免只差大小写重复推荐）。"""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM custom_rules WHERE lower(pattern) = ? AND lower(match_type) = ? "
+            "AND lower(target_folder) = ? LIMIT 1",
+            ((pattern or "").strip().lower(), (match_type or "").strip().lower(),
+             (target_folder or "").strip().lower()),
+        ).fetchone()
+        return row is not None
+
+
+def add_learned_rules(rules: list) -> int:
+    """批量写入“偏好自学习”规则，返回实际新增条数。
+
+    同一批次内重复、库中已存在、空关键字/空目录与非法匹配方式都会被跳过；
+    所有写入在同一个事务中完成，避免只保存了一半。
+    """
+    added = 0
+    with _lock, get_conn() as conn:
+        for rule in rules or []:
+            if not isinstance(rule, dict):
+                continue
+            pattern = (rule.get("pattern") or "").strip()
+            match_type = (rule.get("match_type") or "keyword").strip().lower()
+            target_folder = (rule.get("target_folder") or "").strip()
+            if not pattern or not target_folder or match_type not in ("keyword", "ext"):
+                continue
+            # 用 lower() 比较：中文不受影响，英文关键字/目录大小写不同也不会重复
+            exists = conn.execute(
+                "SELECT 1 FROM custom_rules WHERE lower(pattern) = ? AND lower(match_type) = ? "
+                "AND lower(target_folder) = ? LIMIT 1",
+                (pattern.lower(), match_type, target_folder.lower()),
+            ).fetchone()
+            if exists:
+                continue
+            conn.execute(
+                "INSERT INTO custom_rules(pattern, match_type, target_folder, enabled) VALUES(?, ?, ?, 1)",
+                (pattern, match_type, target_folder),
+            )
+            added += 1
+    return added
+
+
 def set_rule_enabled(rule_id: int, enabled: int) -> None:
     with _lock, get_conn() as conn:
         conn.execute("UPDATE custom_rules SET enabled = ? WHERE id = ?", (1 if enabled else 0, rule_id))
@@ -307,13 +358,16 @@ def delete_batch(batch_id: int) -> None:
 # file_operations 文件操作明细
 # --------------------------------------------------------------------------
 def add_operation(batch_id, original_path, new_path, ai_category, ai_reason,
-                  is_duplicate=0, duplicate_group="", op_status="moved", error_msg="") -> int:
+                  is_duplicate=0, duplicate_group="", op_status="moved", error_msg="",
+                  ai_original_folder="") -> int:
     with _lock, get_conn() as conn:
         cur = conn.execute(
             "INSERT INTO file_operations(batch_id, original_path, new_path, ai_category, ai_reason, "
-            "is_duplicate, duplicate_group, op_status, error_msg) VALUES(?,?,?,?,?,?,?,?,?)",
+            "is_duplicate, duplicate_group, op_status, error_msg, ai_original_folder) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
             (batch_id, original_path, new_path, ai_category, ai_reason,
-             1 if is_duplicate else 0, duplicate_group or "", op_status, error_msg or ""),
+             1 if is_duplicate else 0, duplicate_group or "", op_status, error_msg or "",
+             ai_original_folder or ""),
         )
         return cur.lastrowid
 

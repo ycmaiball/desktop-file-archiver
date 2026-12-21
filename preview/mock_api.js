@@ -92,6 +92,42 @@
     vision_enabled: '1', vision_model: '',
   };
   const p = (v) => Promise.resolve(v);
+  const baseName = (path) => String(path || '').split(/[\\/]/).pop();
+  const normFolder = (s) => String(s || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+  const ruleMatches = (file, rule) => {
+    if (!rule || !rule.enabled) return false;
+    const pattern = String(rule.pattern || '').trim();
+    if (!pattern) return false;
+    if (rule.match_type === 'ext') {
+      const ptn = pattern.startsWith('.') ? pattern : '.' + pattern;
+      return String(file.ext || '').toLowerCase() === ptn.toLowerCase();
+    }
+    return String(file.name || '').toLowerCase().indexOf(pattern.toLowerCase()) >= 0;
+  };
+  // 预览模式同样让用户规则优先，并标记“规则命中”
+  const applyMockRules = (list) => list.map((it) => {
+    if (it.action === 'ignore') return { ...it, matched_rule: false };
+    const file = scanFiles.find((f) => f.file_id === it.file_id) || {};
+    const rule = ruleStore.find((r) => ruleMatches(file, r));
+    return rule
+      ? { ...it, target_folder: rule.target_folder, reason: ('命中自定义规则：' + rule.pattern).slice(0, 25), matched_rule: true }
+      : { ...it, matched_rule: false };
+  });
+  // 纯本地规则提取：模拟后端从文件名剥离噪音词，取中文词段或扩展名
+  const ruleCandidate = (filename) => {
+    const ext = (String(filename || '').match(/\.[^./\\]+$/) || [''])[0].toLowerCase();
+    const stem = String(filename || '').replace(/\.[^./\\]+$/, '');
+    const clean = stem
+      .replace(/[（(]\s*\d+\s*[)）]/g, '')
+      .replace(/(副本|终版|最终版|修订版|新版|旧版|_?v\d+(?:\.\d+)*)/gi, '')
+      .replace(/[_\-]+/g, ' ')
+      .trim();
+    const cn = clean.match(/[\u4e00-\u9fa5]{2,12}/);
+    if (cn) return { pattern: cn[0], match_type: 'keyword' };
+    const en = clean.match(/[A-Za-z][A-Za-z0-9]{2,}/);
+    if (en) return { pattern: en[0].toLowerCase(), match_type: 'keyword' };
+    return ext ? { pattern: ext, match_type: 'ext' } : null;
+  };
   window.pywebview = {
     api: {
       get_bootstrap: () => p({
@@ -104,7 +140,7 @@
       }),
       choose_folder: () => p({ ok: true, path: 'D:\\演示\\杂乱文件夹' }),
       scan: () => p({ ok: true, folder: 'D:\\演示\\杂乱文件夹', folder_id: 3, files: scanFiles, skipped: { hidden: 2, ignored: 1 } }),
-      local_analyze: () => p({ ok: true, items: items }),
+      local_analyze: () => p({ ok: true, items: applyMockRules(items.map((it) => ({ ...it, action: 'move' }))) }),
       analyze: (folder, folderId, files, instruction) => {
         const hasInstr = !!(instruction && String(instruction).trim());
         const visionIds = { f1006: 1, f1007: 1 };
@@ -121,6 +157,7 @@
             ? { ...it, action: 'ignore', reason: '不在“最近 7 天课件”范围内，按指令跳过' }
             : it));
         }
+        list = applyMockRules(list);
         return p({ ok: true, items: list, plan_summary: summary, vision_used: true, vision_failed: [] });
       },
       get_stats: () => p({ ok: true, stats: STATS }),
@@ -172,6 +209,28 @@
         if (idx >= 0) ruleStore.splice(idx, 1);
         return p({ ok: true });
       },
+      save_learned_rules: (rules) => {
+        let added = 0;
+        let skipped = 0;
+        (Array.isArray(rules) ? rules.slice(0, 200) : []).forEach((r) => {
+          let pattern = String((r && r.pattern) || '').trim();
+          const matchType = String((r && r.match_type) || 'keyword').trim().toLowerCase();
+          const targetFolder = String((r && r.target_folder) || '').trim();
+          if (!pattern || !targetFolder || ['keyword', 'ext'].indexOf(matchType) < 0) { skipped++; return; }
+          if (matchType === 'ext') {
+            pattern = pattern.toLowerCase();
+            if (pattern.charAt(0) !== '.') pattern = '.' + pattern;
+          }
+          const dup = ruleStore.some((x) => String(x.pattern).toLowerCase() === pattern.toLowerCase()
+            && String(x.match_type).toLowerCase() === matchType
+            && String(x.target_folder).toLowerCase() === targetFolder.toLowerCase());
+          if (dup) { skipped++; return; }
+          const id = Math.max(0, ...ruleStore.map((x) => x.id)) + 1;
+          ruleStore.unshift({ id, pattern, match_type: matchType, target_folder: targetFolder, enabled: 1 });
+          added++;
+        });
+        return p({ ok: true, added, skipped, rules: ruleStore.slice() });
+      },
       list_rules: () => p({ ok: true, rules: ruleStore.slice() }),
       list_folders: () => p({ ok: true, folders: folderStore.slice() }),
       update_folder: (id, alias) => {
@@ -205,6 +264,7 @@
           new_path: results[i].new_path,
           ai_category: it.target_folder,
           ai_reason: it.ai_reason || '',
+          ai_original_folder: it.ai_original_folder || '',
           op_status: results[i].status,
           error_msg: results[i].error || '',
         }));
@@ -213,7 +273,23 @@
           folder_alias: String(folderPath || '').split(/[\\/]/).pop(), total_files: list.length,
           moved_count: moved, status: 'applied',
         });
-        return p({ ok: true, batch_id: newId, moved, failed, total: list.length, results });
+        // 只对 moved 且最终目录与 AI 原始目录不同的文件生成候选规则
+        const suggestions = [];
+        const seen = new Set(ruleStore.map((r) => [String(r.pattern).toLowerCase(), r.match_type, String(r.target_folder).toLowerCase()].join('|')));
+        list.forEach((it, i) => {
+          if (results[i].status !== 'moved') return;
+          const finalFolder = String(it.target_folder || '待人工确认').trim();
+          const original = String(it.ai_original_folder || finalFolder).trim();
+          if (!original || normFolder(original) === normFolder(finalFolder) || finalFolder === '待人工确认') return;
+          // 与后端一致：只从原文件名提取关键字，不读取目录名
+          const cand = ruleCandidate(baseName(it.path));
+          if (!cand) return;
+          const key = [cand.pattern.toLowerCase(), cand.match_type, normFolder(finalFolder)].join('|');
+          if (seen.has(key)) return;
+          seen.add(key);
+          suggestions.push({ ...cand, target_folder: finalFolder, sample_filename: baseName(it.path) });
+        });
+        return p({ ok: true, batch_id: newId, moved, failed, total: list.length, results, rule_suggestions: suggestions });
       },
       rollback: (id) => {
         const batch = batches.find((b) => b.id === Number(id));

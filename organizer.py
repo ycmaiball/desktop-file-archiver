@@ -60,6 +60,117 @@ def safe_rel_folder(target: str) -> str:
     return os.path.join(*cleaned)
 
 
+# 偏好自学习：从“被人工改了分类”的原文件名中提取可复用规则。
+# 规则只从文件名提取，不读取正文、不调用任何大模型。
+_DATE_NOISE = re.compile(
+    r"(?<!\d)(?:19|20)\d{2}"
+    r"(?:[-_.年]?(?:0?[1-9]|1[0-2])(?:[-_.月]?(?:0?[1-9]|[12]\d|3[01])日?)?)?(?!\d)"
+)
+_DUP_NOISE = re.compile(r"\(\s*\d+\s*\)|（\s*\d+\s*）|\[\s*\d+\s*\]")
+_VERSION_NOISE = re.compile(r"(?i)(?<![a-z0-9])(?:v|ver|version)[ _-]?\d+(?:\.\d+)*(?![a-z0-9])")
+_TITLE_NOISE_CN = re.compile(r"终版|最终版|定稿|修改版|修订版|副本|拷贝|备份|新版|旧版|新建|未命名")
+_TITLE_NOISE_EN = re.compile(
+    r"(?i)(?<![a-z])(?:copy|final|draft|backup|microsoft|word|excel|powerpoint)(?![a-z])"
+)
+
+# 这些词太泛，做成关键字会匹配到大量无关文件，宁可回退到扩展名规则。
+_GENERIC_KEYWORDS = {
+    "文档", "文件", "文本文档", "工作表", "演示文稿", "图片", "照片",
+    "截图", "扫描件", "资料", "附件", "新建", "未命名",
+    "img", "dsc", "screenshot", "image", "photo", "pic", "untitled",
+}
+
+
+def _clean_filename_stem(filename: str) -> str:
+    """去掉日期、括号序号、版本号、终版/副本等噪音，保留可读的核心词段。"""
+    stem = os.path.splitext(os.path.basename(filename or ""))[0]
+    stem = _DATE_NOISE.sub(" ", stem)
+    stem = _DUP_NOISE.sub(" ", stem)
+    stem = _VERSION_NOISE.sub(" ", stem)
+    stem = _TITLE_NOISE_CN.sub(" ", stem)
+    stem = _TITLE_NOISE_EN.sub(" ", stem)
+    stem = re.sub(r"[_\-\s]+", " ", stem)
+    return re.sub(r"\s+", " ", stem).strip()
+
+
+def extract_rule_candidate(filename: str):
+    """从原文件名提取候选规则。
+
+    优先取第一个有效词段中的中文词或英文核心词；找不到时回退为扩展名规则。
+    返回 {"pattern": ..., "match_type": "keyword"|"ext"}，无可提取内容时返回 None。
+    """
+    for part in _clean_filename_stem(filename).split(" "):
+        part = part.strip(" ._—-")
+        if not part or part.isdigit():
+            continue
+        # 中文优先：取该词段里连续的中文，最多 12 字；例如“实验报告_终版(1)”→“实验报告”
+        cn = re.search(r"[\u4e00-\u9fff]{2,}", part)
+        if cn:
+            word = cn.group(0)[:12]
+            if word not in _GENERIC_KEYWORDS:
+                return {"pattern": word, "match_type": "keyword"}
+        # 没有中文时，取有区分度的英文词段（跳过 IMG、DSC、Screenshot 等泛词）
+        en = re.search(r"[A-Za-z][A-Za-z0-9]{2,}", part)
+        if en:
+            word = en.group(0)[:20]
+            if word.lower() not in _GENERIC_KEYWORDS:
+                return {"pattern": word, "match_type": "keyword"}
+    ext = os.path.splitext(filename or "")[1].lower()
+    if ext:
+        return {"pattern": ext, "match_type": "ext"}
+    return None
+
+
+def build_rule_suggestions(operations: list, rules: list) -> list:
+    """从已移动明细中找出人工纠偏，生成去重后的候选规则建议。
+
+    只处理 op_status == 'moved' 且归档前 AI 建议目录与最终目录不同的文件；
+    已在 custom_rules 中存在的相同 (pattern, match_type, target_folder) 不再推荐。
+    """
+    existing = {
+        ((r.get("pattern") or "").strip().lower(),
+         (r.get("match_type") or "").strip().lower(),
+         (r.get("target_folder") or "").strip().lower())
+        for r in (rules or [])
+    }
+    seen = set()
+    suggestions = []
+    for op in operations or []:
+        if op.get("op_status") != "moved":
+            continue
+        original_folder = (op.get("ai_original_folder") or "").strip()
+        target_folder = (op.get("ai_category") or "").strip()
+        if not original_folder or not target_folder:
+            continue
+        try:
+            original_norm = safe_rel_folder(original_folder)
+        except PathValidationError:
+            original_norm = original_folder
+        # 仅分隔符/大小写差异不算纠偏；用户接受目录本身不是偏好变化
+        if original_norm.lower() == target_folder.lower():
+            continue
+        # “待人工确认”不是真正的分类偏好，不学习
+        if target_folder == "待人工确认":
+            continue
+        filename = os.path.basename(op.get("original_path") or "")
+        candidate = extract_rule_candidate(filename)
+        if not candidate:
+            continue
+        key = (candidate["pattern"].lower(), candidate["match_type"], target_folder.lower())
+        if key in existing or key in seen:
+            continue
+        seen.add(key)
+        suggestions.append({
+            "pattern": candidate["pattern"],
+            "match_type": candidate["match_type"],
+            "target_folder": target_folder,
+            "sample_filename": filename,
+        })
+        if len(suggestions) >= 50:  # 防止一次归档生成过长的引导卡片
+            break
+    return suggestions
+
+
 def ensure_unique_path(dest: str) -> str:
     """目标已存在时自动追加序号，避免静默覆盖。"""
     if not os.path.exists(dest):
@@ -116,6 +227,8 @@ def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
     for it in items:
         orig = os.path.abspath(it["path"])
         target_folder = it.get("target_folder", "待人工确认")
+        # 归档前的 AI 建议目录：归档完成后用来识别“人工纠偏”，仅在执行时落库
+        ai_original_folder = (it.get("ai_original_folder") or "").strip()[:200]
         if not _within(folder_path, orig):
             msg = "源文件不在所选整理目录内，已拦截"
             db.add_operation(batch_id, orig, "", target_folder, it.get("ai_reason", ""),
@@ -160,7 +273,7 @@ def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
 
             db.add_operation(batch_id, orig, dest, rel, it.get("ai_reason", ""),
                              it.get("is_duplicate", 0), it.get("duplicate_group", ""),
-                             "moved", "")
+                             "moved", "", ai_original_folder=ai_original_folder)
             results.append({"original_path": orig, "new_path": dest, "status": "moved", "error": ""})
             moved += 1
         except PermissionError:
@@ -183,6 +296,8 @@ def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
             failed += 1
 
     db.finish_batch(batch_id, moved, "applied")
+    # 从真实落库的明细中提炼候选规则：只筛 moved 且 AI 原始目录与最终目录不同的文件
+    suggestions = build_rule_suggestions(db.list_operations(batch_id), db.list_rules())
     return {
         "ok": True,
         "batch_id": batch_id,
@@ -190,6 +305,7 @@ def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
         "moved": moved,
         "failed": failed,
         "results": results,
+        "rule_suggestions": suggestions,
     }
 
 

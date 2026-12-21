@@ -426,6 +426,69 @@ def main():
               and db.get_batch(cascade_batch) is None
               and db.list_operations(cascade_batch) == [])
 
+        # 7.11 偏好自学习：人工纠偏 → 候选规则 → 保存 → 下次规则命中
+        with db.get_conn() as conn:
+            op_cols = {row["name"] for row in conn.execute("PRAGMA table_info(file_operations)")}
+        check("移动明细表含 ai_original_folder 列", "ai_original_folder" in op_cols)
+        check("从杂乱文件名提取中文关键字",
+              organizer.extract_rule_candidate("实验报告_终版(1).docx")
+              == {"pattern": "实验报告", "match_type": "keyword"})
+        check("无有效关键字时回退为扩展名规则",
+              organizer.extract_rule_candidate("IMG_20240101_副本.jpg")
+              == {"pattern": ".jpg", "match_type": "ext"})
+
+        learn_root = os.path.join(workdir, "learn_src")
+        os.makedirs(learn_root, exist_ok=True)
+        learn_path = os.path.join(learn_root, "实验报告_终版.docx")
+        with open(learn_path, "w", encoding="utf-8") as f:
+            f.write("实验报告：偏好自学习测试")
+        learn_folder = db.upsert_folder(learn_root, "学习测试")
+        learn_exec = organizer.execute_archive(learn_folder["id"], learn_root, [{
+            "path": learn_path, "target_folder": "大二上/数智编程", "new_filename": "实验报告_终版.docx",
+            "ai_category": "大二上/数智编程", "ai_reason": "人工改到课程目录",
+            "ai_original_folder": "文档资料",
+            "is_duplicate": 0, "duplicate_group": "",
+        }])
+        learn_sugg = learn_exec.get("rule_suggestions") or []
+        learn_op = db.list_operations(learn_exec["batch_id"])[0]
+        check("归档返回人工纠偏候选规则",
+              len(learn_sugg) == 1
+              and learn_sugg[0]["pattern"] == "实验报告"
+              and learn_sugg[0]["target_folder"] == os.path.join("大二上", "数智编程")
+              and learn_sugg[0]["sample_filename"] == "实验报告_终版.docx")
+        check("移动明细保存 AI 原始建议目录",
+              learn_op["ai_original_folder"] == "文档资料")
+        check("未修改目录时不产生候选规则",
+              organizer.build_rule_suggestions([{
+                  "op_status": "moved", "ai_original_folder": "文档资料",
+                  "ai_category": "文档资料", "original_path": "实验报告.docx",
+              }], []) == [])
+
+        learned_added = db.add_learned_rules(learn_sugg)
+        check("候选规则批量写入并去重", learned_added == 1)
+        check("完全相同的规则不会重复写入", db.add_learned_rules(learn_sugg) == 0)
+        learned_rules = db.list_rules()
+        learn_local = ai_client.local_suggestion([{
+            "file_id": "learn1", "name": "实验报告_终版(2).docx", "ext": ".docx",
+            "size_text": "1 KB", "mtime": "2026-12-21 10:00", "summary": "",
+        }], learned_rules)
+        learn_item = learn_local["items"][0]
+        check("下次本地分析优先命中已学习规则",
+              learn_local["ok"] and learn_item["matched_rule"] is True
+              and learn_item["target_folder"] == os.path.join("大二上", "数智编程"))
+        learn_ai_item = {"file_id": "learn1", "action": "move", "target_folder": "文档资料", "reason": "模型建议"}
+        ai_client.apply_custom_rules([learn_ai_item], [{"file_id": "learn1", "name": "实验报告_终版(2).docx", "ext": ".docx"}], learned_rules)
+        check("AI 结果也会被自定义规则覆盖并标记命中",
+              learn_ai_item["target_folder"] == os.path.join("大二上", "数智编程")
+              and learn_ai_item["matched_rule"] is True)
+        learn_rb = organizer.rollback_batch(learn_exec["batch_id"])
+        check("学习测试归档可正常撤回", learn_rb["ok"] and os.path.exists(learn_path))
+        db.delete_batch(learn_exec["batch_id"])
+        for rule in db.list_rules():
+            if rule["pattern"] == "实验报告":
+                db.delete_rule(rule["id"])
+        db.delete_folder(learn_folder["id"])
+
         # 8. 统计
         stats = db.stats()
         check("统计接口返回结构完整", all(k in stats for k in

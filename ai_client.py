@@ -250,6 +250,48 @@ def _normalize_items(data: dict, valid_ids: set, allow_ignore: bool) -> list:
     return clean
 
 
+def _rule_matches_file(file: dict, rule: dict) -> bool:
+    """判断单个文件是否命中自定义规则（关键字 / 扩展名）。"""
+    pattern = (rule.get("pattern") or "").strip()
+    if not pattern:
+        return False
+    name = file.get("name") or ""
+    if rule.get("match_type") == "ext":
+        p = pattern if pattern.startswith(".") else "." + pattern
+        ext = (file.get("ext") or os.path.splitext(name)[1] or "").lower()
+        return ext == p.lower()
+    return pattern.lower() in name.lower()
+
+
+def _find_custom_rule(file: dict, rules: list):
+    """返回第一条命中的启用规则；规则顺序与 db.list_rules() 一致（新规则在前）。"""
+    for rule in rules or []:
+        if rule.get("enabled") and _rule_matches_file(file, rule):
+            return rule
+    return None
+
+
+def apply_custom_rules(items: list, files: list, rules: list) -> list:
+    """让用户自定义规则在 AI 结果中优先命中，并给每条建议打上 matched_rule 标记。
+
+    AI 仍负责语义分类与重命名；但“用户已经教过”的目标目录优先于模型建议，
+    这样下次扫描时才能直观看到“软件真的学会了”。
+    """
+    by_id = {f.get("file_id"): f for f in (files or [])}
+    enabled = [r for r in (rules or []) if r.get("enabled")]
+    for it in items or []:
+        file = by_id.get(it.get("file_id"))
+        rule = _find_custom_rule(file, enabled) if file else None
+        # 被用户指令要求跳过的文件，不再用规则贴“规则命中”标签
+        if rule and it.get("action") != "ignore":
+            it["target_folder"] = rule.get("target_folder") or it.get("target_folder") or "待人工确认"
+            it["reason"] = f"命中自定义规则：{rule.get('pattern', '')}"[:25]
+            it["matched_rule"] = True
+        else:
+            it["matched_rule"] = False
+    return items
+
+
 def _analyze_text(settings: dict, folder_path: str, files: list, rules: list,
                   subfolders: list, user_instruction: str) -> dict:
     """文本模型分析（文档类文件）。解析失败会抛出异常，由 analyze 统一兜底。"""
@@ -416,6 +458,9 @@ def analyze(settings: dict, folder_path: str, files: list, rules: list,
                 "vision": bool(f.get("vision")), "vision_ok": False,
             })
 
+    # 自定义规则优先级最高：即使模型给出别的目录，也统一覆盖并打上“规则命中”
+    apply_custom_rules(ordered, files, rules)
+
     if text_error and not items:
         return {"ok": False, "error": text_error, "raw": raw_preview}
     warnings = []
@@ -535,23 +580,14 @@ def local_suggestion(files: list, rules: list) -> dict:
         ext = f.get("ext", "")
         target = ""
         reason = ""
+        matched_rule = False
 
         # 1) 自定义规则优先
-        for r in enabled_rules:
-            pattern = (r.get("pattern") or "").strip()
-            if not pattern:
-                continue
-            if r.get("match_type") == "ext":
-                p = pattern if pattern.startswith(".") else "." + pattern
-                if ext.lower() == p.lower():
-                    target = r["target_folder"]
-                    reason = f"命中自定义规则：{pattern}"
-                    break
-            else:
-                if pattern.lower() in name.lower():
-                    target = r["target_folder"]
-                    reason = f"文件名包含「{pattern}」"
-                    break
+        rule = _find_custom_rule(f, enabled_rules)
+        if rule:
+            target = rule["target_folder"]
+            reason = f"命中自定义规则：{rule.get('pattern', '')}"
+            matched_rule = True
 
         # 2) 扩展名归类
         if not target:
@@ -574,5 +610,6 @@ def local_suggestion(files: list, rules: list) -> dict:
             "is_duplicate": is_dup,
             "duplicate_group": key if is_dup else "",
             "reason": reason[:25],
+            "matched_rule": matched_rule,
         })
     return {"ok": True, "items": items, "mode": "local"}

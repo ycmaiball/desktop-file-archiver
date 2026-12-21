@@ -186,6 +186,31 @@ class Api:
         db.delete_rule(int(rule_id))
         return {"ok": True}
 
+    @api_method
+    def save_learned_rules(self, rules):
+        """保存“偏好自学习”生成的自定义规则，返回实际新增条数。
+
+        前端允许用户勾选/修改关键字后再提交，因此这里必须重新校验；
+        空关键字、无效目标目录或非法匹配方式逐条跳过，不因一条坏数据整批失败。
+        """
+        if not isinstance(rules, list):
+            return {"ok": False, "error": "规则数据格式错误"}
+        clean, skipped = [], 0
+        for item in rules[:200]:  # 防止异常请求一次写入过多规则
+            if not isinstance(item, dict):
+                skipped += 1
+                continue
+            data, error = _clean_rule(
+                item.get("pattern"), item.get("match_type") or "keyword",
+                item.get("target_folder"),
+            )
+            if error:
+                skipped += 1
+                continue
+            clean.append(data)
+        added = db.add_learned_rules(clean)
+        return {"ok": True, "added": added, "skipped": skipped, "rules": db.list_rules()}
+
     # ------------------------------------------------------------------
     # 管理目录（记录 / 别名）
     # ------------------------------------------------------------------

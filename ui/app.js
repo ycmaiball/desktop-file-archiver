@@ -23,6 +23,7 @@ const state = {
   lastBatchId: null,     // 最近一次归档批次，用于归档页的即时撤回条
   lastBatchMoved: 0,
   rollbackBusy: false,   // 撤回归档期间防止重复提交
+  learnSuggestions: [],  // 本次归档产生的“偏好自学习”候选规则
 };
 
 /* ---------------- 基础工具 ---------------- */
@@ -99,7 +100,10 @@ function openModal(title, html, buttons) {
   });
   $('#modal').classList.remove('hidden');
 }
-function closeModal() { $('#modal').classList.add('hidden'); }
+function closeModal() {
+  $('#modal').classList.add('hidden');
+  state.learnSuggestions = [];
+}
 
 /* ---------------- 页面切换 ---------------- */
 const PAGE_META = {
@@ -270,6 +274,7 @@ function bindEvents() {
   // 模态框
   $('#modalClose').addEventListener('click', closeModal);
   $('#modalBody').addEventListener('click', onDetailAction);
+  $('#modalBody').addEventListener('click', onLearnAction);
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
 }
@@ -316,6 +321,8 @@ async function loadFolder(path) {
       vision: !!f.vision,
       vision_ok: false,
       thumb: f.thumb || '',
+      ai_original_folder: '',  // AI 最初建议的目录，用于检测人工纠偏
+      matched_rule: false,     // 是否命中自定义规则
     }));
 
     showWorkspace();
@@ -378,13 +385,14 @@ function renderFiles() {
 
 /* 生成一行内的所有标记（重复 / 视觉识别 / 指令跳过 / 分类状态） */
 function rowFlags(f) {
+  const ruleHit = f.matched_rule ? '<span class="flag rulehit" title="命中你的自定义规则">规则命中</span>' : '';
   const dup = f.is_duplicate ? `<span class="flag dup" title="${esc(f.duplicate_group || '')}">重复/多版本</span>` : '';
   const vision = f.vision_ok ? '<span class="flag vision">视觉识别</span>' : '';
   const ignored = f.ignored ? '<span class="flag ignore">指令跳过</span>' : '';
   const failed = f.failed ? `<span class="flag fail" title="${esc(f.failed_msg || '')}">移动失败</span>` : '';
   const todo = !f.target_folder || f.target_folder === '待人工确认';
   const stateFlag = (ignored || f.failed) ? '' : (todo ? '<span class="flag todo">待确认</span>' : '<span class="flag ok">已分类</span>');
-  return dup + vision + ignored + failed + stateFlag;
+  return ruleHit + dup + vision + ignored + failed + stateFlag;
 }
 
 function updateRowFlag(idx) {
@@ -519,6 +527,8 @@ function applyItems(items, mode) {
       f.target_folder = it.target_folder || '待人工确认';
       f.new_filename = it.new_filename || f.name;
       f.reason = it.reason || '';
+      f.ai_original_folder = it.target_folder || '待人工确认';
+      f.matched_rule = !!it.matched_rule;
       f.is_duplicate = !!it.is_duplicate;
       f.duplicate_group = it.duplicate_group || '';
       f.vision_ok = !!it.vision_ok;
@@ -526,11 +536,14 @@ function applyItems(items, mode) {
       f.selected = !f.ignored;  // 被指令跳过的文件默认不勾选
     } else if (mode === 'ai') {
       f.target_folder = '待人工确认';
+      f.ai_original_folder = '待人工确认';
+      f.matched_rule = false;
       f.reason = 'AI 未返回该文件建议';
       f.is_duplicate = false;
     } else {
       f.ignored = false;
       f.action = 'move';
+      f.matched_rule = false;
     }
   });
 }
@@ -586,6 +599,7 @@ async function doExecute(selected) {
       new_filename: f.new_filename || f.name,
       ai_category: f.target_folder || '待人工确认',
       ai_reason: f.reason || '',
+      ai_original_folder: f.ai_original_folder || f.target_folder || '待人工确认',
       is_duplicate: f.is_duplicate ? 1 : 0,
       duplicate_group: f.duplicate_group || '',
     }));
@@ -645,6 +659,7 @@ function applyExecuteResults(res) {
 
 function showResultModal(res) {
   const failed = (res.results || []).filter((r) => r.status !== 'moved');
+  state.learnSuggestions = Array.isArray(res.rule_suggestions) ? res.rule_suggestions : [];
   let html = `<div class="summary-grid">
     <div class="summary-box"><div class="n" style="color:var(--ok)">${res.moved}</div><div class="l">成功移动</div></div>
     <div class="summary-box"><div class="n" style="color:var(--bad)">${res.failed}</div><div class="l">失败 / 跳过</div></div>
@@ -657,6 +672,7 @@ function showResultModal(res) {
     });
     html += `</ul>`;
   }
+  if (state.learnSuggestions.length) html += renderLearnCard(state.learnSuggestions);
   html += `<p class="muted">本次批次已记录，可立即撤销本次归档，也可在「历史与统计」中查看明细或按批次撤销。</p>`;
   const buttons = [
     { text: '查看历史', cls: 'outline', onClick: () => { closeModal(); showPage('history'); } },
@@ -669,6 +685,98 @@ function showResultModal(res) {
   }
   buttons.push({ text: '完成', cls: 'primary', onClick: closeModal });
   openModal('归档完成', html, buttons);
+}
+
+/* 偏好自学习卡片：AI 原始目录与用户最终目录不同时，由归档结果带回候选规则 */
+function renderLearnCard(suggestions) {
+  const rows = suggestions.map((s) => {
+    const type = s.match_type === 'ext' ? 'ext' : 'keyword';
+    return `<div class="learn-row">
+      <input type="checkbox" class="learn-check" checked aria-label="选择该偏好规则">
+      <select class="learn-type" aria-label="匹配方式">
+        <option value="keyword" ${type === 'keyword' ? 'selected' : ''}>关键字</option>
+        <option value="ext" ${type === 'ext' ? 'selected' : ''}>扩展名</option>
+      </select>
+      <input type="text" class="learn-pattern" value="${esc(s.pattern)}" aria-label="规则关键字" placeholder="关键字">
+      <span class="learn-arrow">→</span>
+      <div class="learn-target">${esc(s.target_folder)}</div>
+      <div class="learn-sample" title="${esc(s.sample_filename)}">${esc(s.sample_filename)}</div>
+    </div>`;
+  }).join('');
+  return `<div class="learn-card" id="learnCard">
+    <div class="learn-title">
+      <span class="learn-stamp">偏好</span>
+      <b>检测到 ${suggestions.length} 处手动分类调整，是否记住你的偏好？</b>
+    </div>
+    <p class="learn-desc">只根据文件名在本地提取规则，不调用 AI。下次扫描命中后会在文件行显示“规则命中”。</p>
+    <div class="learn-row learn-head">
+      <span></span><span>匹配方式</span><span>关键字 / 扩展名</span><span></span><span>目标目录</span><span>来源示例</span>
+    </div>
+    <div class="learn-list">${rows}</div>
+    <div class="learn-actions">
+      <button class="btn ghost sm" type="button" data-learn="skip">这次不用</button>
+      <button class="btn primary sm" type="button" data-learn="save">记住选中规则</button>
+    </div>
+  </div>`;
+}
+
+/* 处理学习卡片：保存选中规则 / 这次不用；保存前由用户可改关键字和匹配方式 */
+function onLearnAction(e) {
+  const btn = e.target.closest('[data-learn]');
+  if (!btn) return;
+  const card = btn.closest('#learnCard');
+  if (!card) return;
+  if (btn.dataset.learn === 'skip') {
+    card.remove();
+    state.learnSuggestions = [];
+    toast('这次不记住这些偏好', 'info');
+    return;
+  }
+  const rules = [];
+  $$('.learn-row', card).forEach((row) => {
+    const check = row.querySelector('.learn-check');
+    const input = row.querySelector('.learn-pattern');
+    if (!check || !input || !check.checked) return;
+    const pattern = input.value.trim();
+    if (!pattern) return;  // 空关键字跳过，由后端再做一次校验
+    rules.push({
+      pattern,
+      match_type: row.querySelector('.learn-type').value,
+      target_folder: row.querySelector('.learn-target').textContent.trim(),
+    });
+  });
+  if (!rules.length) { toast('请至少勾选一条有效规则', 'warn'); return; }
+  saveLearnedRules(rules, btn);
+}
+
+async function saveLearnedRules(rules, btn) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  showLoading('正在保存偏好规则…');
+  try {
+    const res = await call('save_learned_rules', rules);
+    if (res && res.ok) {
+      if (res.rules) { state.rules = res.rules; renderRules(); } else { await reloadRules(); }
+      const added = Number(res.added || 0);
+      const skipped = Number(res.skipped || 0);
+      if (added > 0) {
+        toast(`已新增 ${added} 条自定义规则，下次扫描优先命中`, 'success', 4200);
+      } else {
+        toast(skipped ? '未新增规则：存在空关键字或重复规则' : '这些偏好已经存在，未重复新增', 'info', 3600);
+      }
+      const card = btn.closest('#learnCard');
+      if (card) card.remove();
+      state.learnSuggestions = [];
+    } else {
+      toast((res && res.error) || '保存规则失败', 'error');
+      btn.disabled = false;
+    }
+  } catch (err) {
+    toast('保存规则失败：' + err.message, 'error');
+    btn.disabled = false;
+  } finally {
+    hideLoading();
+  }
 }
 
 async function refreshStatsQuiet() {
