@@ -308,9 +308,12 @@ def update_rule(rule_id: int, pattern: str, match_type: str, target_folder: str,
         if not row:
             return None
         new_enabled = row["enabled"] if enabled is None else (1 if enabled else 0)
+        same = (row["pattern"], row["match_type"], row["target_folder"]) == (pattern, match_type, target_folder)
         conn.execute(
-            "UPDATE custom_rules SET pattern = ?, match_type = ?, target_folder = ?, enabled = ? WHERE id = ?",
-            (pattern, match_type, target_folder, new_enabled, int(rule_id)),
+            "UPDATE custom_rules SET pattern = ?, match_type = ?, target_folder = ?, enabled = ?, "
+            "hit_count = ?, correction_count = ? WHERE id = ?",
+            (pattern, match_type, target_folder, new_enabled,
+             row["hit_count"] if same else 0, row["correction_count"] if same else 0, int(rule_id)),
         )
         row = conn.execute("SELECT * FROM custom_rules WHERE id = ?", (int(rule_id),)).fetchone()
         return _row_to_dict(row)
@@ -467,6 +470,8 @@ def search_operations(keyword: str, limit: int = 300) -> list:
 # --------------------------------------------------------------------------
 def stats() -> dict:
     with get_conn() as conn:
+        reports = [json.loads(row["report_json"]) for row in conn.execute(
+            "SELECT report_json FROM archive_batches WHERE report_json != '{}'")]
         total_moved = conn.execute(
             "SELECT COUNT(*) AS c FROM file_operations WHERE op_status = 'moved'"
         ).fetchone()["c"]
@@ -501,6 +506,10 @@ def stats() -> dict:
 
     return {
         "total_files": total_moved,
+        "ai_considered": sum(r.get("considered", 0) for r in reports),
+        "ai_accepted": sum(r.get("accepted", 0) for r in reports),
+        "rule_hits": sum(r.get("hits", 0) for r in reports),
+        "manual_edits": sum(r.get("manual", 0) for r in reports),
         "duplicate_files": duplicate_count,
         "batch_total": batch_total,
         "batch_applied": batch_applied,

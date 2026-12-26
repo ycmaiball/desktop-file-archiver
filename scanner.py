@@ -255,6 +255,9 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
                         or (excluded and os.path.normcase(os.path.realpath(entry.path)) in excluded)):
                     skipped["ignored"] += 1
                     continue
+                if _is_hidden(entry.path, entry.name):
+                    skipped["hidden"] += 1
+                    continue
                 if entry.is_dir(follow_symlinks=False):
                     skipped["dirs"] += 1
                     if recursive:
@@ -263,9 +266,6 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
                 if not entry.is_file(follow_symlinks=False):
                     continue
                 name = entry.name
-                if _is_hidden(entry.path, name):
-                    skipped["hidden"] += 1
-                    continue
                 ext = os.path.splitext(name)[1].lower()
                 if ext in ignore_set:
                     skipped["ignored"] += 1
@@ -295,9 +295,10 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
                 # （完整 Base64 在分析阶段按需生成，避免一次性把大图塞进前端）
                 if vision_enabled and is_image_ext(ext):
                     record["vision"] = True
-                    record["thumb"] = make_thumbnail_data_url(entry.path)
+                    if read_content:
+                        record["thumb"] = make_thumbnail_data_url(entry.path)
                 files.append(record)
-            except (PermissionError, OSError):
+            except (OSError, OverflowError, ValueError):
                 skipped["unreadable"] += 1
                 continue
 

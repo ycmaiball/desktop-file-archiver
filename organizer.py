@@ -36,7 +36,7 @@ def safe_filename(new_name: str, fallback: str = "未命名文件") -> str:
     if not name:
         return fallback
     stem, ext = os.path.splitext(name)
-    if stem.upper() in WINDOWS_RESERVED:
+    if stem.split(".", 1)[0].rstrip().upper() in WINDOWS_RESERVED:
         stem = "_" + stem
     stem = stem[:100]
     ext = ext[:20]
@@ -147,7 +147,9 @@ def build_rule_suggestions(operations: list, rules: list) -> list:
     for op in operations or []:
         if op.get("op_status") != "moved":
             continue
-        original_folder = (op.get("ai_original_folder") or "").strip()
+        # 未改动已经展示的规则建议，不算人工纠偏。模型原始建议单独保留。
+        decision = json.loads(op.get("decision") or "{}")
+        original_folder = (decision.get("suggested_folder") or op.get("ai_original_folder") or "").strip()
         target_folder = (op.get("ai_category") or "").strip()
         if not original_folder or not target_folder:
             continue
@@ -374,7 +376,9 @@ def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
 
     db.finish_batch(batch_id, moved, "applied" if moved else ("failed" if failed else "skipped"))
     suggestions = build_rule_suggestions(db.list_operations(batch_id), db.list_rules())
+    uncertain = any(r["status"] == "moved" and r["error"] for r in results)
     return {
+        "warning": "部分文件已移动，但记录未更新。请重新启动以核对历史。" if uncertain else "",
         "ok": True, "batch_id": batch_id, "total": len(items), "moved": moved,
         "failed": failed, "skipped": skipped, "results": results, "rule_suggestions": suggestions,
     }
