@@ -60,7 +60,7 @@
       <div class="sidebar-foot">
         <div class="ai-status" id="aiStatus"><span class="dot"></span><span class="txt">检测中…</span></div>
         <div class="offline-tip" id="offlineTip">数据本地存储 · SQLite</div>
-      <div class="version"><span>个人标志性成果</span><b>v1.3.3</b></div>
+      <div class="version"><span>个人标志性成果</span><b>v1.4.0</b></div>
       </div>
     </aside>
 
@@ -84,7 +84,7 @@
           <div class="empty-copy">
             <div class="hero-kicker">个人档案室 · 本地运行</div>
             <h2>把散落的文件，<br />归回它们的卷宗。</h2>
-            <p>选择一个杂乱的文件夹，AI 会读取内容、识别版本并给出归档建议；也可以在本地规则下直接整理。所有文件与记录都只留在你自己的电脑上。</p>
+            <p>先用本地规则预览，再按需让 AI 读懂内容。你决定哪些文件可以分析、哪些可以移动，也可以从历史记录撤回。</p>
             <div class="empty-actions">
               <button class="btn primary lg" id="btnPickStart">
                 <svg><use href="#i-folder"></use></svg>选择文件夹
@@ -136,16 +136,15 @@
           <div class="agent-bar" id="agentBar">
             <div class="agent-head">
               <svg><use href="#i-edit"></use></svg>
-              <span>自定义整理指令（自然语言，可选）</span>
+              <span>这次怎么整理？</span><span class="agent-scope" id="agentScope">本机预览 · 尚未发送</span>
             </div>
-            <textarea id="agentInput" rows="2" maxlength="500"
+            <textarea id="agentInput" rows="2" maxlength="500" aria-label="本次整理指令"
               placeholder="可选：输入特殊要求，例如“只整理最近7天的课件，重复实验报告只留最新版”"></textarea>
             <div class="agent-chips" id="agentChips">
               <button type="button" class="agent-chip" data-cmd="只整理最近 7 天的文件">只整理最近 7 天的文件</button>
               <button type="button" class="agent-chip" data-cmd="仅挑出发票、报销单和合同">仅挑出发票、报销单和合同</button>
               <button type="button" class="agent-chip" data-cmd="重复文件只留最新版，旧版归入待清理">重复文件只留最新版，旧版归入待清理</button>
             </div>
-            <div class="agent-tip">留空则按原有全量智能归档逻辑处理；填写后点击「AI 智能分析」由模型生成执行计划。</div>
           </div>
 
           <div class="folder-bar">
@@ -181,7 +180,7 @@
             </button>
           </div>
 
-          <div class="scan-info" id="scanInfo"></div>
+          <div class="scan-info" id="scanInfo" role="status"></div>
 
           <!-- 空状态：目录为空 -->
           <div class="empty-state small hidden" id="scanEmpty">
@@ -204,6 +203,10 @@
             </div>
             <div class="plan-summary" id="planSummary"></div>
             <div class="plan-skipped" id="planSkipped"></div>
+            <div class="plan-actions">
+              <button class="btn outline sm" id="btnCompare">对比本地与 AI 建议</button>
+              <button class="btn ghost sm" id="btnSteps">查看分析步骤</button>
+            </div>
           </div>
 
           <div class="table-card hidden" id="fileTableWrap">
@@ -211,11 +214,11 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th class="col-check"><input type="checkbox" id="chkAll" checked /></th>
+                    <th class="col-check"><input type="checkbox" id="chkAll" aria-label="全选可归档项" title="仅全选可归档项" /></th>
                     <th class="col-name">原文件名</th>
                     <th class="col-dir">建议目标目录</th>
                     <th class="col-file">建议新文件名</th>
-                    <th class="col-reason">AI 分类理由</th>
+                    <th class="col-reason">分类依据</th>
                     <th class="col-flag">标记</th>
                   </tr>
                 </thead>
@@ -223,7 +226,7 @@
               </table>
             </div>
             <div class="table-foot">
-              <div class="sel-info">已选择 <b id="selCount">0</b> / <span id="totalCount">0</span> 个文件</div>
+              <div class="sel-info">已选 <b id="selCount">0</b> / <span id="totalCount">0</span> 份<span id="heldCount"></span></div>
               <div class="foot-actions">
                 <button class="btn ghost sm" id="btnLocal"><svg><use href="#i-gear"></use></svg>本地规则整理</button>
                 <button class="btn primary" id="btnExecute"><svg><use href="#i-check"></use></svg>确认归档</button>
@@ -238,7 +241,7 @@
         <div class="stat-grid">
           <div class="stat-card">
             <div class="stat-icon indigo"><svg><use href="#i-check"></use></svg></div>
-            <div><div class="stat-num" id="statTotal">0</div><div class="stat-label">累计整理文件</div></div>
+            <div><div class="stat-num" id="statTotal">0</div><div class="stat-label">当前已归档</div></div>
           </div>
           <div class="stat-card">
             <div class="stat-icon teal"><svg><use href="#i-clock"></use></svg></div>
@@ -254,6 +257,7 @@
           </div>
         </div>
 
+        <div class="report-overview" id="reportOverview"></div>
         <div class="grid-2">
           <div class="card">
             <div class="card-head"><h3>分类分布</h3><span class="muted">按目标目录统计</span></div>
@@ -272,7 +276,7 @@
           </div>
           <div class="table-scroll">
             <table class="data-table compact">
-              <thead><tr><th>时间</th><th>目录</th><th>成功 / 总数</th><th>状态</th><th class="col-ops">操作</th></tr></thead>
+              <thead><tr><th>时间</th><th>目录</th><th>待撤回 / 本批</th><th>状态</th><th class="col-ops">操作</th></tr></thead>
               <tbody id="batchTbody"></tbody>
             </table>
           </div>
@@ -305,7 +309,7 @@
           <!-- 左列：规则 + 扫描设置 -->
           <div class="settings-col">
             <div class="card">
-              <div class="card-head"><h3>自定义归档规则</h3><span class="muted">优先级高于 AI 语义判断</span></div>
+              <div class="card-head"><h3>自定义归档规则</h3><span class="muted">先匹配具体关键字，再匹配扩展名</span></div>
               <form class="rule-form" id="ruleForm">
                 <div class="rule-grid">
                   <div class="field">
@@ -329,6 +333,7 @@
                   </div>
                 </div>
               </form>
+              <p id="rulePreview" class="rule-preview hidden" role="status"></p>
               <div class="rule-list" id="ruleList"></div>
             </div>
 
@@ -363,17 +368,19 @@
               <div class="field"><label>Base URL</label><input type="text" id="setBaseUrl" placeholder="https://api.openai.com/v1 或 http://localhost:11434/v1" /></div>
               <div class="field"><label>API Key</label>
                 <div class="input-with-btn">
-                  <input type="password" id="setApiKey" placeholder="sk-...（本地 Ollama 可留空）" />
+                  <input type="password" autocomplete="new-password" spellcheck="false" id="setApiKey" placeholder="sk-...（本地 Ollama 可留空）" />
                   <button class="btn ghost sm" type="button" id="btnToggleKey">显示</button>
+                  <button class="btn ghost sm" type="button" id="btnClearKey">清除</button>
                 </div>
               </div>
-              <div class="field"><label>Model</label><input type="text" id="setModel" placeholder="gpt-4o-mini / qwen2.5 / llama3" /></div>
+              <p class="hint" id="keyInfo" role="status"></p>
+              <div class="field"><label>模型名称</label><input type="text" id="setModel" placeholder="gpt-4o-mini / qwen2.5 / llama3" /></div>
 
               <!-- 视觉多模态识别（第 3 轮迭代） -->
               <div class="switch-row">
                 <div>
                   <div class="switch-name">启用视觉模型识别图片/截图</div>
-                  <div class="switch-desc">开启后，扫描到的 .png / .jpg / .jpeg / .webp 图片会先压缩再交给视觉模型识别真实内容</div>
+                  <div class="switch-desc">开启后可在分析前单独授权图片内容。每次最多识别 6 张，超出时保留待核对。</div>
                 </div>
                 <label class="switch"><input type="checkbox" id="chkVision" /><span></span></label>
               </div>
@@ -388,12 +395,12 @@
                 <button class="btn outline" id="btnTest"><svg><use href="#i-plug"></use></svg>测试连接</button>
               </div>
               <div class="test-result hidden" id="aiTestResult"></div>
-              <div class="hint ai-privacy">仅在点击「AI 智能分析」或「测试连接」时联网；扫描、本地规则与移动文件均在本机完成。</div>
+              <div class="hint ai-privacy">测试连接仅发送测试语句和可选的示例小图。更换接口地址时，请重新输入对应的密钥。</div>
             </div>
 
             <div class="card accent-card">
               <div class="card-head"><h3>体验沙盒与数据目录</h3></div>
-              <p class="muted">一键在指定目录生成约 10 个逼真的杂乱文件（课程 PDF、Word、PPT、图片，以及两个重复的实验报告），方便新用户快速体验和录制演示视频。</p>
+              <p class="muted">生成 6 份同后缀资料，比较 AI 与本地规则的选择。也可以用多格式样例练习识别图片、重复文件和撤回。</p>
               <div class="field-actions">
                 <button class="btn primary" id="btnGenSample"><svg><use href="#i-box"></use></svg>生成测试文件夹</button>
               </div>
@@ -413,7 +420,7 @@
         <div class="card privacy-card">
           <div class="card-head"><h3>数据与隐私</h3><span class="muted">本机处理 · 按需联网</span></div>
           <p class="muted">本软件只读写你选择的文件夹、本机数据目录与 SQLite 数据库；扫描、摘要提取、本地规则归类、移动文件均在本机完成，不依赖网络。</p>
-          <p class="muted">仅当你点击「AI 智能分析」或「测试连接」时，才会把文件名、大小、修改时间、前 500 字摘要（开启视觉识别时为压缩后的图片）发送到你填写的 Base URL；API Key 只保存在本机数据库并用于该接口请求。移动前必须由你确认，重名文件默认追加序号、绝不静默覆盖；删除历史或撤销归档都不会删除磁盘文件内容。</p>
+          <p class="muted">确认分析后，仅向指定模型发送所选文件的名称、任务指令和此次允许的资料。完整路径、规则库和其他文件留在本机。选择本机模式时只连接回环地址。密钥优先保存在 Windows 凭据管理器，无法保存时仅本次运行有效。移动前需你确认，撤回前会核对文件，删除历史不会删除归档文件。</p>
         </div>
       </section>
     </main>
@@ -424,6 +431,7 @@
     <div class="loading-box">
       <div class="spinner"></div>
       <div class="loading-text" id="loadingText">处理中…</div>
+      <button id="stopAnalysis" type="button" class="btn ghost sm hidden">停止分析</button>
     </div>
   </div>
 
@@ -442,10 +450,11 @@
     </div>
   </div>
 
+  <script src="review.js"></script>
   <script src="app.js"></script>
   <script>
     // 仅用于开发者浏览器预览（加 ?preview 参数时加载假数据，打包后不会触发）
-    if (location.search.indexOf('preview') >= 0) {
+    if (new URLSearchParams(location.search).has('preview') && !window.pywebview) {
       var _ms = document.createElement('script');
       _ms.src = '../preview/mock_api.js';
       _ms.onload = function () { window.dispatchEvent(new Event('pywebviewready')); };

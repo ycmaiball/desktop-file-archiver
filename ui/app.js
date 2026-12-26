@@ -16,7 +16,7 @@ const state = {
   files: [],
   folder: '',
   folderId: null,
-  mode: '', // 'ai' | 'local' | ''
+  mode: '', revision: '', appliedText: '', aiRequested: false, needsFallback: false, plan: null,
   batches: [],
   editingRuleId: null,
   lastSkipped: {},
@@ -46,7 +46,10 @@ function call(name, ...args) {
   });
 }
 function baseName(p) { return String(p || '').split(/[\\/]/).pop(); }
-function isLocalUrl(u) { return /localhost|127\.0\.0\.1|0\.0\.0\.0/i.test(u || ''); }
+function isLocalUrl(u) {
+  try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(u).hostname); }
+  catch (_) { return false; }
+}
 
 /* ---------------- Toast ---------------- */
 function toast(msg, type = 'success', ms = 2800) {
@@ -89,6 +92,7 @@ function hideLoading() {
 function openModal(title, html, buttons) {
   $('#modalTitle').textContent = title;
   $('#modalBody').innerHTML = html;
+  $('#modalBody').scrollTop = 0;
   const foot = $('#modalFoot');
   foot.innerHTML = '';
   (buttons || []).forEach((b) => {
@@ -107,7 +111,7 @@ function closeModal() {
 
 /* ---------------- 页面切换 ---------------- */
 const PAGE_META = {
-  archive: ['智能归档', '扫描文件夹，AI 帮你把文件归置得井井有条'],
+  archive: ['智能归档', '先勾选文件，确认分析范围后应用指令'],
   history: ['历史与统计', '查看归档批次、分类分布与已归档文件'],
   settings: ['规则与设置', '配置自定义规则与 AI 接口'],
 };
@@ -188,13 +192,14 @@ async function init() {
 
 /* ---------------- 事件绑定 ---------------- */
 function bindEvents() {
+  bindReviewEvents();
   $$('.nav-item').forEach((btn) => btn.addEventListener('click', () => showPage(btn.dataset.page)));
 
   // 归档页
   $('#btnPickStart').addEventListener('click', pickFolder);
   $('#btnPickOther').addEventListener('click', pickFolder);
-  $('#btnSampleStart').addEventListener('click', genSample);
-  $('#btnGenSample').addEventListener('click', genSample);
+  $('#btnSampleStart').addEventListener('click', chooseSamples);
+  $('#btnGenSample').addEventListener('click', chooseSamples);
   $('#btnOpenDataDir').addEventListener('click', openDataDir);
   $('#recentList').addEventListener('click', (e) => {
     const chip = e.target.closest('[data-path]');
@@ -210,7 +215,7 @@ function bindEvents() {
   $('#btnUndoLast').addEventListener('click', onUndoLastClick);
   $('#chkRecursive').addEventListener('change', () => state.folder && loadFolder(state.folder));
   $('#chkAll').addEventListener('change', (e) => {
-    state.files.forEach((f) => { f.selected = e.target.checked; });
+    state.files.forEach((f) => { f.selected = e.target.checked && movable(f); });
     renderFiles();
   });
 
@@ -232,7 +237,7 @@ function bindEvents() {
   $('#fileTbody').addEventListener('change', (e) => {
     if (e.target.classList.contains('row-check')) {
       const idx = Number(e.target.dataset.idx);
-      state.files[idx].selected = e.target.checked;
+      state.files[idx].selected = e.target.checked && movable(state.files[idx]);
       updateSelection();
     }
   });
@@ -259,12 +264,18 @@ function bindEvents() {
   $('#ruleList').addEventListener('change', onRuleToggle);
   $('#ruleList').addEventListener('click', onRuleListClick);
   $('#folderList').addEventListener('click', onFolderAction);
-  $('#btnSaveAI').addEventListener('click', saveAI);
+  $('#btnSaveAI').addEventListener('click', () => saveAI());
   $('#btnTest').addEventListener('click', testConnection);
   $('#btnSaveGeneral').addEventListener('click', saveGeneral);
   $('#chkSkipEmpty').addEventListener('change', saveGeneral);
   $('#chkAutoRename').addEventListener('change', saveGeneral);
   $('#chkVision').addEventListener('change', toggleVisionInput);
+  $('#btnClearKey').addEventListener('click', () => {
+    openModal('清除接口密钥？', '<p>清除后再次使用远程服务时需要重新输入密钥。</p>', [
+      {text: '取消', cls: 'ghost', onClick: closeModal},
+      {text: '清除密钥', cls: 'danger', onClick: () => { closeModal(); saveAI(true); }},
+    ]);
+  });
   $('#btnToggleKey').addEventListener('click', () => {
     const input = $('#setApiKey');
     input.type = input.type === 'password' ? 'text' : 'password';
@@ -294,7 +305,7 @@ async function pickFolder() {
   }
 }
 
-async function loadFolder(path) {
+async function loadFolder(path, instruction) {
   if (!path) return;
   showLoading('正在扫描目录…');
   try {
@@ -302,9 +313,14 @@ async function loadFolder(path) {
     const res = await call('scan', path, recursive);
     if (!res.ok) { toast(res.error || '扫描失败', 'error'); return; }
 
+    if (instruction != null || state.folder !== res.folder) $('#agentInput').value = instruction || '';
     state.folder = res.folder;
     state.folderId = res.folder_id;
-    state.mode = '';
+    state.mode = 'local';
+    state.revision = res.revision;
+    state.appliedText = '';
+    state.needsFallback = false;
+    state.aiRequested = false;
     state.lastSkipped = res.skipped || {};
     hidePlan();
     hideBanner();
@@ -325,7 +341,9 @@ async function loadFolder(path) {
       matched_rule: false,     // 是否命中自定义规则
     }));
 
+    applyItems(res.items || [], 'local');
     showWorkspace();
+    updateSelection();
     renderFolderMeta(state.lastSkipped);
     await refreshFoldersQuiet();
     if (state.files.length === 0) {
@@ -337,7 +355,7 @@ async function loadFolder(path) {
       renderFiles();
       updateSelection();
       toast(`扫描完成：发现 ${state.files.length} 个待整理文件`, 'success');
-      await runAnalyze();
+      // 扫描完成只呈现本机结果，AI 分析必须单独授权。
     }
   } catch (e) {
     toast('扫描失败：' + e.message, 'error');
@@ -372,180 +390,42 @@ function renderFiles() {
   tbody.innerHTML = state.files.map((f, i) => {
     const thumb = f.thumb ? `<img class="row-thumb" src="${f.thumb}" alt="" />` : '';
     return `<tr data-idx="${i}" class="${f.failed ? 'row-failed ' : ''}${f.ignored ? 'ignored' : ''}">
-      <td class="col-check"><input type="checkbox" class="row-check" data-idx="${i}" ${f.selected ? 'checked' : ''}></td>
+      <td class="col-check"><input type="checkbox" class="row-check" aria-label="选择 ${esc(f.name)}" data-idx="${i}" ${movable(f) ? '' : 'disabled'} ${f.selected ? 'checked' : ''}></td>
       <td class="col-name"><div class="fname-wrap">${thumb}<div class="fname">${esc(f.name)}</div></div><div class="fmeta">${esc(f.size_text)} · ${esc(f.mtime)}</div></td>
-      <td><input class="cell-input" data-idx="${i}" data-field="target_folder" value="${esc(f.target_folder || '')}" placeholder="${f.ignored ? '—' : '待人工确认'}"></td>
-      <td><input class="cell-input" data-idx="${i}" data-field="new_filename" value="${esc(f.new_filename || f.name)}"></td>
+      <td><input class="cell-input" data-idx="${i}" data-field="target_folder" aria-label="目标目录" ${held(f)?'disabled':''} value="${esc(f.target_folder || '')}" placeholder="${f.ignored ? '—' : '待人工确认'}"></td>
+      <td><input class="cell-input" data-idx="${i}" data-field="new_filename" aria-label="新文件名" ${held(f)?'disabled':''} value="${esc(f.new_filename || f.name)}"></td>
       <td class="col-reason">${f.failed ? `<div class="fail-reason">${esc(f.failed_msg || '移动失败')}</div>` : ''}${esc(f.reason || '—')}</td>
-      <td class="col-flag">${rowFlags(f)}</td>
+      <td class="col-flag">${rowFlags(f, i)}</td>
     </tr>`;
   }).join('');
   $('#totalCount').textContent = state.files.length;
 }
 
 /* 生成一行内的所有标记（重复 / 视觉识别 / 指令跳过 / 分类状态） */
-function rowFlags(f) {
+function rowFlags(f, idx) {
+  if (held(f)) {
+    const label = f.ignored ? '指令跳过' : f.rule_conflict ? '规则冲突' : '待核对';
+    return '<button class="review-link" data-review="' + idx + '" title="单独核对">' + label + ' ›</button>';
+  }
   const ruleHit = f.matched_rule ? '<span class="flag rulehit" title="命中你的自定义规则">规则命中</span>' : '';
-  const dup = f.is_duplicate ? `<span class="flag dup" title="${esc(f.duplicate_group || '')}">重复/多版本</span>` : '';
+  const dup = f.is_duplicate ? `<span class="flag dup" title="${esc(f.duplicate_group || '')}">${f.exact_copy ? '内容相同' : '疑似重复'}</span>` : '';
   const vision = f.vision_ok ? '<span class="flag vision">视觉识别</span>' : '';
   const ignored = f.ignored ? '<span class="flag ignore">指令跳过</span>' : '';
   const failed = f.failed ? `<span class="flag fail" title="${esc(f.failed_msg || '')}">移动失败</span>` : '';
   const todo = !f.target_folder || f.target_folder === '待人工确认';
   const stateFlag = (ignored || f.failed) ? '' : (todo ? '<span class="flag todo">待确认</span>' : '<span class="flag ok">已分类</span>');
-  return ruleHit + dup + vision + ignored + failed + stateFlag;
+  const changed = dirty(f) || f.confirmed_review ? '<span class="flag edit">已调整</span>' : '';
+  return ruleHit + dup + vision + ignored + failed + (changed || stateFlag);
 }
 
 function updateRowFlag(idx) {
   const f = state.files[idx];
   const row = $(`#fileTbody tr[data-idx="${idx}"]`);
   if (!row) return;
-  row.querySelector('.col-flag').innerHTML = rowFlags(f);
-}
-
-function updateSelection() {
-  const n = state.files.filter((f) => f.selected).length;
-  $('#selCount').textContent = n;
-  $('#btnExecute').disabled = n === 0;
-  $('#chkAll').checked = state.files.length > 0 && n === state.files.length;
-  $('#chkAll').indeterminate = n > 0 && n < state.files.length;
-}
-
-async function runAnalyze() {
-  if (!state.files.length) return;
-  const s = state.settings;
-  const instruction = ($('#agentInput') && $('#agentInput').value.trim()) || '';
-  hidePlan();
-  const configured = s.api_base_url && (s.api_key || isLocalUrl(s.api_base_url));
-  if (!configured) {
-    await doLocal(instruction
-      ? '未检测到 AI 接口配置，已忽略自定义指令并改用本地规则生成建议。'
-      : '未检测到 AI 接口配置，已自动使用本地规则生成建议。');
-    return;
-  }
-  showLoading(instruction ? 'AI 正在理解指令并分析文件…' : 'AI 正在分析文件内容…');
-  try {
-    const payload = state.files.map((f) => ({
-      file_id: f.file_id, name: f.name, ext: f.ext,
-      size_text: f.size_text, mtime: f.mtime, summary: f.summary || '',
-      // 图片视觉识别需要真实路径，由后端按需读取并压缩
-      path: f.path,
-    }));
-    const res = await call('analyze', state.folder, state.folderId, payload, instruction);
-    if (res && res.ok) {
-      applyItems(res.items || [], 'ai');
-      state.mode = 'ai';
-      renderPlan(res, instruction);
-      renderFiles();
-      updateSelection();
-      hideBanner();
-      if (res.warning) showBanner(res.warning, !!res.can_fallback);
-      const visionCount = (res.items || []).filter((i) => i.vision).length;
-      let msg = `AI 已生成 ${(res.items || []).length} 条归档建议`;
-      if (res.vision_used) msg += `（含 ${visionCount} 张图片视觉识别）`;
-      const failed = (res.vision_failed || []).length;
-      if (failed) msg += `，${failed} 张图片识别失败已标记待人工确认`;
-      toast(msg, failed ? 'warn' : 'success', failed ? 4000 : 2800);
-    } else {
-      state.mode = 'none';
-      showBanner((res && res.error) || 'AI 分析失败', true);
-      toast(instruction
-        ? '自定义指令解析失败，已保留扫描列表，可点击横幅降级为本地规则整理'
-        : 'AI 分析失败，可点击横幅按钮降级为本地规则整理', 'error', 3800);
-    }
-  } catch (e) {
-    state.mode = 'none';
-    showBanner('AI 服务连接失败：' + e.message, true);
-    toast('AI 服务连接失败，已保留扫描列表', 'error');
-  } finally {
-    hideLoading();
-  }
-}
-
-/* ---------------- AI 执行计划卡片 ---------------- */
-function hidePlan() {
-  const card = $('#planCard');
-  if (card) card.classList.add('hidden');
-}
-
-function renderPlan(res, instruction) {
-  const card = $('#planCard');
-  if (!card) return;
-  if (!instruction) { card.classList.add('hidden'); return; }  // 未填写指令不显示计划卡
-
-  const items = res.items || [];
-  const skipped = items.filter((i) => i.action === 'ignore');
-  const summary = (res.plan_summary || '').trim() || '（模型未返回策略摘要，请结合下方理由人工核对）';
-
-  $('#planSummary').innerHTML = `<span class="plan-label">策略摘要</span>${esc(summary)}`;
-  $('#planCount').textContent = `本次指令排除 ${skipped.length} 个文件`;
-
-  if (skipped.length) {
-    const rows = skipped.map((it) => {
-      const f = state.files.find((x) => x.file_id === it.file_id) || {};
-      return `<li><b>${esc(f.name || it.file_id)}</b><span>${esc(it.reason || '按指令本次跳过')}</span></li>`;
-    }).join('');
-    $('#planSkipped').innerHTML =
-      `<details><summary>展开查看被跳过的文件与原因（${skipped.length}）</summary><ul>${rows}</ul></details>`;
-  } else {
-    $('#planSkipped').innerHTML = '<div class="plan-empty">没有文件被指令排除，全部进入归档建议。</div>';
-  }
-  card.classList.remove('hidden');
-}
-
-async function doLocal(reasonText) {
-  if (!state.files.length) return;
-  showLoading('正在按本地规则生成建议…');
-  try {
-    hidePlan();  // 本地规则不产生 Agent 计划
-    const payload = state.files.map((f) => ({ file_id: f.file_id, name: f.name, ext: f.ext }));
-    const res = await call('local_analyze', payload, state.folder);
-    if (res && res.ok) {
-      applyItems(res.items || [], 'local');
-      state.mode = 'local';
-      renderFiles();
-      updateSelection();
-      if (reasonText) showBanner(reasonText, false); else hideBanner();
-      toast('已按本地规则生成归档建议', 'success');
-    } else {
-      toast((res && res.error) || '本地规则生成失败', 'error');
-    }
-  } catch (e) {
-    toast('本地规则生成失败：' + e.message, 'error');
-  } finally {
-    hideLoading();
-  }
-}
-
-function applyItems(items, mode) {
-  const map = {};
-  (items || []).forEach((it) => { map[it.file_id] = it; });
-  state.files.forEach((f) => {
-    const it = map[f.file_id];
-    if (it) {
-      f.action = it.action || 'move';
-      f.ignored = it.action === 'ignore';
-      f.target_folder = it.target_folder || '待人工确认';
-      f.new_filename = it.new_filename || f.name;
-      f.reason = it.reason || '';
-      f.ai_original_folder = it.target_folder || '待人工确认';
-      f.matched_rule = !!it.matched_rule;
-      f.is_duplicate = !!it.is_duplicate;
-      f.duplicate_group = it.duplicate_group || '';
-      f.vision_ok = !!it.vision_ok;
-      if (it.vision) f.vision = true;
-      f.selected = !f.ignored;  // 被指令跳过的文件默认不勾选
-    } else if (mode === 'ai') {
-      f.target_folder = '待人工确认';
-      f.ai_original_folder = '待人工确认';
-      f.matched_rule = false;
-      f.reason = 'AI 未返回该文件建议';
-      f.is_duplicate = false;
-    } else {
-      f.ignored = false;
-      f.action = 'move';
-      f.matched_rule = false;
-    }
-  });
+  row.querySelector('.col-flag').innerHTML = rowFlags(f, idx);
+  row.querySelector('.row-check').disabled = !movable(f);
+  row.querySelector('.row-check').checked = f.selected && movable(f);
+  updateSelection();
 }
 
 function showBanner(msg, canFallback) {
@@ -577,35 +457,18 @@ function setRollbackBusy(busy) {
   $$('#modalBody [data-op-rollback]').forEach((b) => { b.disabled = !!busy; });
 }
 
-function executeArchive() {
-  const selected = state.files.filter((f) => f.selected);
-  if (!selected.length) { toast('请至少勾选一个文件', 'warn'); return; }
-  const pending = selected.filter((f) => !f.target_folder || f.target_folder === '待人工确认').length;
-  let html = `<p>即将把 <b>${selected.length}</b> 个文件移动到建议目录，并在数据库中记录本次批次，支持一键撤销。</p>`;
-  if (pending) html += `<p class="err-text">其中 ${pending} 个文件目标目录为「待人工确认」，它们会被放入该文件夹。</p>`;
-  html += `<p class="muted">移动过程中若遇到文件被占用或无权限，会自动跳过并标红，不会中断整批任务。</p>`;
-  openModal('确认归档', html, [
-    { text: '取消', cls: 'ghost', onClick: closeModal },
-    { text: '确认归档', cls: 'primary', onClick: () => { closeModal(); doExecute(selected); } },
-  ]);
-}
-
 async function doExecute(selected) {
   showLoading('正在安全移动文件…');
   try {
-    const items = selected.map((f) => ({
-      path: f.path,
-      target_folder: f.target_folder || '待人工确认',
-      new_filename: f.new_filename || f.name,
-      ai_category: f.target_folder || '待人工确认',
-      ai_reason: f.reason || '',
-      ai_original_folder: f.ai_original_folder || f.target_folder || '待人工确认',
-      is_duplicate: f.is_duplicate ? 1 : 0,
-      duplicate_group: f.duplicate_group || '',
+    const items = selected.map(f => ({
+      file_id: f.file_id, target_folder: f.target_folder,
+      new_filename: f.new_filename || f.name, confirmed_review: !!f.confirmed_review,
     }));
-    const res = await call('execute_archive', state.folderId, state.folder, items);
+    const res = await call('execute_archive', state.revision, items);
     if (res && res.ok) {
+      state.revision = res.revision;
       applyExecuteResults(res);
+      await reloadRules().catch(() => {});
       await refreshStatsQuiet();
       if (Number(res.moved || 0) > 0) {
         showUndoBanner(res.batch_id, res.moved);
@@ -618,7 +481,7 @@ async function doExecute(selected) {
       const failedCount = Number(res.failed || 0);
       toast(failedCount
         ? `归档完成：成功 ${res.moved} 个，失败 ${failedCount} 个`
-        : `归档完成：成功移动 ${res.moved} 个文件`,
+        : `已移动 ${res.moved} 份，已在原位 ${res.skipped || 0} 份`,
         failedCount ? 'warn' : 'success', 3600);
     } else {
       toast((res && res.error) || '归档失败', 'error');
@@ -636,7 +499,7 @@ function applyExecuteResults(res) {
   (res.results || []).forEach((r) => { resultMap[r.original_path] = r; });
   state.files = state.files.filter((f) => {
     const r = resultMap[f.path];
-    return !(r && r.status === 'moved');
+    return !(r && ['moved','skipped'].includes(r.status));
   });
   state.files.forEach((f) => {
     const r = resultMap[f.path];
@@ -646,10 +509,16 @@ function applyExecuteResults(res) {
       f.selected = false;
     }
   });
+  if (state.plan) {
+    const items = state.files.filter(f => f.mode === 'ai');
+    if (items.length) renderPlan({...state.plan, items, plan_summary:'剩余文件仍在原处，可逐项核对或重新扫描。'});
+    else { hidePlan(); state.mode = 'local'; }
+  }
   renderFiles();
   renderFolderMeta(state.lastSkipped || {});
   updateSelection();
   if (!state.files.length) {
+    hidePlan();
     showScanEmpty();
   } else {
     $('#scanEmpty').classList.add('hidden');
@@ -658,13 +527,11 @@ function applyExecuteResults(res) {
 }
 
 function showResultModal(res) {
-  const failed = (res.results || []).filter((r) => r.status !== 'moved');
+  const failed = (res.results || []).filter((r) => r.status === 'failed');
   state.learnSuggestions = Array.isArray(res.rule_suggestions) ? res.rule_suggestions : [];
-  let html = `<div class="summary-grid">
-    <div class="summary-box"><div class="n" style="color:var(--ok)">${res.moved}</div><div class="l">成功移动</div></div>
-    <div class="summary-box"><div class="n" style="color:var(--bad)">${res.failed}</div><div class="l">失败 / 跳过</div></div>
-    <div class="summary-box"><div class="n">${res.total}</div><div class="l">总处理</div></div>
-  </div>`;
+  let html = reportHtml(res.report);
+  if (!html) html = '<p>成功移动 ' + res.moved + ' 份，失败 ' + res.failed + ' 份。</p>';
+  if (res.warning) html += '<p class="err-text">' + esc(res.warning) + '</p>';
   if (failed.length) {
     html += `<p class="err-text">以下文件未能移动：</p><ul style="padding-left:18px;margin:6px 0;">`;
     failed.forEach((r) => {
@@ -673,7 +540,7 @@ function showResultModal(res) {
     html += `</ul>`;
   }
   if (state.learnSuggestions.length) html += renderLearnCard(state.learnSuggestions);
-  html += `<p class="muted">本次批次已记录，可立即撤销本次归档，也可在「历史与统计」中查看明细或按批次撤销。</p>`;
+  if (!res.warning) html += '<p class="muted">可在「历史与统计」查看明细，选择撤回单份文件或整批归档。</p>';
   const buttons = [
     { text: '查看历史', cls: 'outline', onClick: () => { closeModal(); showPage('history'); } },
   ];
@@ -685,6 +552,7 @@ function showResultModal(res) {
   }
   buttons.push({ text: '完成', cls: 'primary', onClick: closeModal });
   openModal('归档完成', html, buttons);
+  impactForCard();
 }
 
 /* 偏好自学习卡片：AI 原始目录与用户最终目录不同时，由归档结果带回候选规则 */
@@ -692,7 +560,7 @@ function renderLearnCard(suggestions) {
   const rows = suggestions.map((s) => {
     const type = s.match_type === 'ext' ? 'ext' : 'keyword';
     return `<div class="learn-row">
-      <input type="checkbox" class="learn-check" checked aria-label="选择该偏好规则">
+      <input type="checkbox" class="learn-check" ${type === 'keyword' ? 'checked' : ''} aria-label="选择该偏好规则">
       <select class="learn-type" aria-label="匹配方式">
         <option value="keyword" ${type === 'keyword' ? 'selected' : ''}>关键字</option>
         <option value="ext" ${type === 'ext' ? 'selected' : ''}>扩展名</option>
@@ -701,6 +569,7 @@ function renderLearnCard(suggestions) {
       <span class="learn-arrow">→</span>
       <div class="learn-target">${esc(s.target_folder)}</div>
       <div class="learn-sample" title="${esc(s.sample_filename)}">${esc(s.sample_filename)}</div>
+      <div class="impact" role="status">正在核对影响范围…</div>
     </div>`;
   }).join('');
   return `<div class="learn-card" id="learnCard">
@@ -708,7 +577,7 @@ function renderLearnCard(suggestions) {
       <span class="learn-stamp">偏好</span>
       <b>检测到 ${suggestions.length} 处手动分类调整，是否记住你的偏好？</b>
     </div>
-    <p class="learn-desc">只根据文件名在本地提取规则，不调用 AI。下次扫描命中后会在文件行显示“规则命中”。</p>
+    <p class="learn-desc">仅根据文件名在本机提取。按扩展名匹配的范围较大，默认不勾选。</p>
     <div class="learn-row learn-head">
       <span></span><span>匹配方式</span><span>关键字 / 扩展名</span><span></span><span>目标目录</span><span>来源示例</span>
     </div>
@@ -817,6 +686,10 @@ function renderStats() {
   $('#statBatches').textContent = st.batch_total || 0;
   $('#statDup').textContent = st.duplicate_files || 0;
   $('#statFolders').textContent = st.folder_count || 0;
+  const rate = st.ai_considered ? Math.round(100*st.ai_accepted/st.ai_considered) + '%' : '—';
+  $('#reportOverview').innerHTML = `<div><b>${rate}</b> AI 建议采纳率 <small>${st.ai_accepted||0} / ${st.ai_considered||0}</small></div>
+    <div><b>${st.rule_hits||0}</b> 规则命中</div><div><b>${st.manual_edits||0}</b> 人工修改</div>
+    <small>按 v1.4 起保留的批次报告统计，含已撤回批次</small>`;
 }
 
 function renderCharts() {
@@ -905,6 +778,7 @@ async function showBatchDetail(id) {
     const batchStatusText = batchStatusMap[res.batch.status] || res.batch.status || '';
     let html = `<p class="muted">批次 #${id} · ${esc(res.batch.created_at || '')} · 共 ${ops.length} 条操作
       <span class="status-badge ${esc(res.batch.status || '')}">${esc(batchStatusText)}</span></p>`;
+    html += reportHtml(parseRecord(res.batch.report_json));
     html += `<table class="detail-table"><thead><tr><th>文件</th><th>目标分类</th><th>状态</th><th>操作</th></tr></thead><tbody>`;
     ops.forEach((o) => {
       const stMap = {
@@ -920,7 +794,11 @@ async function showBatchDetail(id) {
       const action = ['moved', 'rollback_failed'].includes(o.op_status)
         ? `<button class="mini-btn" data-op-rollback="${o.id}" data-batch-id="${id}">${o.op_status === 'rollback_failed' ? '重试撤回' : '撤回此文件'}</button>`
         : '<span class="muted">—</span>';
-      html += `<tr><td>${esc(name)}${err}</td><td>${esc(o.ai_category || '')}</td>
+      const d = parseRecord(o.decision);
+      const why = [d.model_folder && 'AI → '+d.model_folder, d.rule_folder && '规则 → '+d.rule_folder,
+        d.edited && '人工修改'].filter(Boolean).join(' · ');
+      html += `<tr><td>${esc(name)}${err}</td><td>${esc(o.ai_category || '')}
+        <div class="fmeta">${esc(why)}</div></td>
         <td><span class="${cls}">${stMap[o.op_status] || esc(o.op_status)}</span></td><td>${action}</td></tr>`;
     });
     html += `</tbody></table>`;
@@ -1206,7 +1084,7 @@ function renderRecentDirs() {
    =================================================================== */
 function renderSettings() {
   $('#setBaseUrl').value = state.settings.api_base_url || '';
-  $('#setApiKey').value = state.settings.api_key || '';
+  updateKeyHint();
   $('#setModel').value = state.settings.model_name || '';
   $('#setIgnoreExts').value = state.settings.ignore_exts || '';
   $('#chkSkipEmpty').checked = String(state.settings.skip_empty || '0') === '1';
@@ -1240,6 +1118,7 @@ function renderRules() {
       <div class="rule-main">
         <div class="rule-pattern">${esc(r.pattern)}</div>
         <div class="rule-target"><span class="rule-arrow">→</span> ${esc(r.target_folder)}</div>
+        <div class="rule-count">命中 ${r.hit_count||0} 次 · 改目录 ${r.correction_count||0} 次</div>
       </div>
       <label class="switch">
         <input type="checkbox" data-act="toggle" data-id="${r.id}" ${r.enabled ? 'checked' : ''}>
@@ -1253,6 +1132,8 @@ function renderRules() {
 
 /* 切换规则表单的「新增 / 编辑」状态 */
 function setRuleFormMode(rule) {
+  $('#rulePreview').classList.add('hidden');
+  $('#rulePreview').dataset.key = '';
   state.editingRuleId = rule ? rule.id : null;
   const btn = $('#btnRuleSubmit');
   const icon = btn ? btn.querySelector('use') : null;
@@ -1356,7 +1237,7 @@ function confirmRuleDelete(id) {
   const rule = (state.rules || []).find((r) => r.id === id);
   const label = rule ? `「${esc(rule.pattern)}」→「${esc(rule.target_folder)}」` : `规则 #${id}`;
   openModal('删除规则？', `<p>将删除自定义规则 ${label}。</p>
-    <p class="muted">删除后，该规则不再参与本地规则整理与 AI 提示；已归档的文件不受影响。</p>`,
+    <p class="muted">此规则将不再参与归档建议。已经移动的文件不受影响。</p>`,
     [
       { text: '取消', cls: 'ghost', onClick: closeModal },
       { text: '删除', cls: 'danger', onClick: () => { closeModal(); doDeleteRule(id); } },
@@ -1496,8 +1377,19 @@ async function doDeleteFolder(id) {
   }
 }
 
-async function saveAI() {
-  const data = {
+function updateKeyHint() {
+  const key = $('#setApiKey');
+  key.value = '';
+  key.type = 'password';
+  $('#btnToggleKey').textContent = '显示';
+  key.placeholder = state.settings.has_api_key ? '已保存，留空保持原密钥' : '本机模型可留空';
+  $('#keyInfo').textContent = state.settings.key_notice ||
+    (state.settings.has_api_key ? '密钥已存入 Windows 凭据管理器。更换接口地址会移除旧密钥。'
+      : '仅用于你填写的接口。保存时优先使用 Windows 凭据管理器。');
+}
+
+async function saveAI(clear = false) {
+  const data = clear ? {clear_key: true} : {
     api_base_url: $('#setBaseUrl').value.trim(),
     api_key: $('#setApiKey').value.trim(),
     model_name: $('#setModel').value.trim(),
@@ -1510,7 +1402,9 @@ async function saveAI() {
     if (res && res.ok) {
       state.settings = res.settings;
       renderAiStatus();
-      toast('AI 接口设置已保存', 'success');
+      updateKeyHint();
+      toast(res.settings.key_notice || (clear ? '密钥已清除' : 'AI 接口设置已保存'),
+        res.settings.key_notice ? 'warn' : 'success');
     } else toast((res && res.error) || '保存失败', 'error');
   } catch (e) {
     toast('保存失败：' + e.message, 'error');
@@ -1575,7 +1469,7 @@ function renderAiStatus() {
   const s = state.settings || {};
   const el = $('#aiStatus');
   const local = !!s.api_base_url && isLocalUrl(s.api_base_url);
-  const ok = s.api_base_url && (s.api_key || local);
+  const ok = s.api_base_url && (s.has_api_key || local);
   el.classList.toggle('ok', !!ok);
   el.classList.toggle('warn', !ok);
   el.querySelector('.txt').textContent = local
@@ -1586,10 +1480,19 @@ function renderAiStatus() {
 /* ===================================================================
    示例文件
    =================================================================== */
-async function genSample() {
+function chooseSamples() {
+  openModal('选择练习材料', `<p><b>同后缀对照</b>　6 份文件都叫「附件_序号.txt」。先看本地预览，再授权模型读摘要，比较课程笔记、社团通知和信息不足的便条如何处理。</p>
+    <p><b>多格式样例</b>　体验 PDF、Word、PPT、图片与重复文件。两种练习都会在你选择的位置新建子目录。</p>`, [
+    {text:'取消',cls:'ghost',onClick:closeModal},
+    {text:'多格式样例',cls:'outline',onClick:()=>{closeModal();genSample(false);}},
+    {text:'同后缀对照',cls:'primary',onClick:()=>{closeModal();genSample(true);}},
+  ]);
+}
+
+async function genSample(comparison) {
   showLoading('正在生成示例杂乱文件夹…');
   try {
-    const res = await call('generate_samples', null);
+    const res = await call('generate_samples', null, comparison);
     if (res && res.ok) {
       state.settings.last_folder = res.folder;
       const chips = (res.created || []).map((n) => `<span class="file-chip">${esc(n)}</span>`).join('');
@@ -1601,7 +1504,7 @@ async function genSample() {
       }
       openModal('示例文件夹已生成', html, [
         { text: '关闭', cls: 'ghost', onClick: closeModal },
-        { text: '立即扫描该目录', cls: 'primary', onClick: () => { closeModal(); $('#chkRecursive').checked = false; loadFolder(res.folder); } },
+        { text: '立即扫描该目录', cls: 'primary', onClick: () => { closeModal(); $('#chkRecursive').checked = false; showPage('archive'); loadFolder(res.folder, res.instruction || ''); } },
       ]);
       toast(`已生成 ${res.created.length} 个示例文件`, 'success');
     } else if (res && res.error && res.error !== '已取消') {
