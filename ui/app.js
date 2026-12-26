@@ -865,10 +865,10 @@ function renderBatches() {
   }
   tableScroll.classList.remove('hidden');
   $('#batchEmpty').classList.add('hidden');
-  const statusMap = { applied: '已归档', rolled_back: '已撤销', partially_rolled_back: '部分撤销' };
+  const statusMap = { applied: '已归档', rolled_back: '已撤销', partially_rolled_back: '部分撤销', rollback_failed: '撤回失败', failed: '归档失败', skipped: '已就位' };
   tbody.innerHTML = list.map((b) => {
     const statusText = statusMap[b.status] || b.status;
-    const canRollback = ['applied', 'partially_rolled_back'].includes(b.status)
+    const canRollback = ['applied', 'partially_rolled_back', 'rollback_failed'].includes(b.status)
       && Number(b.moved_count || 0) > 0;
     return `<tr>
       <td>${esc(b.created_at || '')}</td>
@@ -878,7 +878,7 @@ function renderBatches() {
       <td><span class="status-badge ${b.status}">${statusText}</span></td>
       <td><div class="row-actions">
         <button class="mini-btn" data-act="detail" data-id="${b.id}">明细</button>
-        ${canRollback ? `<button class="mini-btn" data-act="rollback" data-id="${b.id}">一键撤销</button>` : ''}
+        ${canRollback ? `<button class="mini-btn" data-act="rollback" data-id="${b.id}">${b.retry_count ? '重试撤回' : '一键撤销'}</button>` : ''}
         <button class="mini-btn danger" data-act="delete" data-id="${b.id}">删除</button>
       </div></td>
     </tr>`;
@@ -901,7 +901,7 @@ async function showBatchDetail(id) {
     const res = await call('batch_detail', id);
     if (!res.ok) { toast(res.error || '加载失败', 'error'); return; }
     const ops = res.operations || [];
-    const batchStatusMap = { applied: '已归档', rolled_back: '已撤销', partially_rolled_back: '部分撤销' };
+    const batchStatusMap = { applied: '已归档', rolled_back: '已撤销', partially_rolled_back: '部分撤销', rollback_failed: '撤回失败', failed: '归档失败', skipped: '已就位' };
     const batchStatusText = batchStatusMap[res.batch.status] || res.batch.status || '';
     let html = `<p class="muted">批次 #${id} · ${esc(res.batch.created_at || '')} · 共 ${ops.length} 条操作
       <span class="status-badge ${esc(res.batch.status || '')}">${esc(batchStatusText)}</span></p>`;
@@ -917,8 +917,8 @@ async function showBatchDetail(id) {
       const err = o.error_msg
         ? `<div class="${isError ? 'err-text' : 'muted'}" style="font-size:11px;font-weight:500">${esc(o.error_msg)}</div>`
         : '';
-      const action = o.op_status === 'moved'
-        ? `<button class="mini-btn" data-op-rollback="${o.id}" data-batch-id="${id}">撤回此文件</button>`
+      const action = ['moved', 'rollback_failed'].includes(o.op_status)
+        ? `<button class="mini-btn" data-op-rollback="${o.id}" data-batch-id="${id}">${o.op_status === 'rollback_failed' ? '重试撤回' : '撤回此文件'}</button>`
         : '<span class="muted">—</span>';
       html += `<tr><td>${esc(name)}${err}</td><td>${esc(o.ai_category || '')}</td>
         <td><span class="${cls}">${stMap[o.op_status] || esc(o.op_status)}</span></td><td>${action}</td></tr>`;
@@ -1008,7 +1008,7 @@ function showRollbackOutcome(res) {
     html += `<div class="summary-grid">
       <div class="summary-box"><div class="n" style="color:var(--ok)">${Number(res.restored || 0)}</div><div class="l">已还原</div></div>
       <div class="summary-box"><div class="n" style="color:var(--bad)">${failed.length}</div><div class="l">未能撤回</div></div>
-      <div class="summary-box"><div class="n">${Number(res.remaining || 0)}</div><div class="l">仍留在归档位置</div></div>
+      <div class="summary-box"><div class="n">${Number(res.remaining || 0)}</div><div class="l">待核对或重试</div></div>
     </div>`;
     html += `<p class="err-text">以下文件未能撤回：</p><ul style="padding-left:18px;margin:6px 0;">`;
     failed.forEach((r) => {
@@ -1016,7 +1016,7 @@ function showRollbackOutcome(res) {
     });
     html += '</ul>';
     if (Number(res.remaining || 0) > 0) {
-      html += `<p class="muted">仍有文件留在归档位置，可在「历史与统计」中查看明细。</p>`;
+      html += `<p class="muted">解除占用后可在「历史与统计」重试。文件已改名、修改或丢失时请先人工核对。</p>`;
     }
   }
   if (renamed.length) {

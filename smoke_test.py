@@ -214,18 +214,18 @@ def main():
             {"path": ok_src, "target_folder": "占用测试", "new_filename": "可移动.txt",
              "ai_category": "占用测试", "ai_reason": "占用测试", "is_duplicate": 0, "duplicate_group": ""},
         ]
-        original_move = organizer.shutil.move
+        original_move = organizer._move_file
 
         def fake_move(src, dst, *args, **kwargs):
             if os.path.basename(src) == "被占用.txt":
                 raise PermissionError("文件被其他程序占用")
             return original_move(src, dst, *args, **kwargs)
 
-        organizer.shutil.move = fake_move
+        organizer._move_file = fake_move
         try:
             locked_res = organizer.execute_archive(folder_row["id"], workdir, locked_items)
         finally:
-            organizer.shutil.move = original_move
+            organizer._move_file = original_move
         locked_ops = db.list_operations(locked_res["batch_id"])
         check("单文件被占用不中断整批",
               locked_res["ok"] and locked_res["moved"] == 1 and locked_res["failed"] == 1
@@ -299,18 +299,18 @@ def main():
         # 原文件所在父目录被用户删除
         os.rmdir(os.path.dirname(rb_sources["recreate"]))
 
-        original_rb_move = organizer.shutil.move
+        original_rb_move = organizer._move_file
 
         def rb_fake_move(src, dst, *args, **kwargs):
             if os.path.basename(src) == "locked.txt":
                 raise PermissionError("文件被其他程序占用")
             return original_rb_move(src, dst, *args, **kwargs)
 
-        organizer.shutil.move = rb_fake_move
+        organizer._move_file = rb_fake_move
         try:
             rb_partial = organizer.rollback_batch(rb_exec["batch_id"])
         finally:
-            organizer.shutil.move = original_rb_move
+            organizer._move_file = original_rb_move
 
         moved_ids = sorted(o["id"] for o in rb_ops if o["op_status"] == "moved")
         check("整批撤回按明细 ID 倒序执行",

@@ -5,7 +5,12 @@
 """
 import os
 import re
-import shutil
+import functools
+import json
+import logging
+import threading
+
+import scanner
 
 import db
 
@@ -35,6 +40,8 @@ def safe_filename(new_name: str, fallback: str = "未命名文件") -> str:
         stem = "_" + stem
     stem = stem[:100]
     ext = ext[:20]
+    if not stem.strip() or stem.endswith(" "):
+        raise PathValidationError("请检查文件名")
     return stem + ext
 
 
@@ -54,6 +61,8 @@ def safe_rel_folder(target: str) -> str:
         part = ILLEGAL_CHARS.sub("_", part).strip().strip(".")
         if not part:
             continue
+        if part.split(".")[0].upper() in WINDOWS_RESERVED:
+            raise PathValidationError("目录包含 Windows 保留名称")
         cleaned.append(part[:60])
     if not cleaned:
         return "待人工确认"
@@ -180,21 +189,21 @@ def ensure_unique_path(dest: str) -> str:
     i = 1
     while True:
         candidate = os.path.join(directory, f"{stem}({i}){ext}")
-        if not os.path.exists(candidate):
+        if not os.path.lexists(candidate):
             return candidate
         i += 1
 
 
 def ensure_restore_path(original: str) -> str:
     """原位置已有同名文件时，返回带 `_还原_N` 后缀的可用路径，绝不覆盖。"""
-    if not os.path.exists(original):
+    if not os.path.lexists(original):
         return original
     directory, filename = os.path.split(original)
     stem, ext = os.path.splitext(filename)
     i = 1
     while True:
         candidate = os.path.join(directory, f"{stem}_还原_{i}{ext}")
-        if not os.path.exists(candidate):
+        if not os.path.lexists(candidate):
             return candidate
         i += 1
 
@@ -209,119 +218,195 @@ def _within(base: str, path: str) -> bool:
         return False
 
 
-def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
-    """执行归档：按建议创建子目录并移动文件，逐条记录数据库。
+_file_lock = threading.RLock()
 
-    items: [{path, target_folder, new_filename, ai_category, ai_reason, is_duplicate, duplicate_group}]
-    """
+
+def serialized(fn):
+    @functools.wraps(fn)
+    def locked(*args, **kwargs):
+        with _file_lock:
+            return fn(*args, **kwargs)
+    return locked
+
+
+def _move_file(src, dest):
+    """Windows 的 rename 在目标已存在时失败，不回退到可覆盖同名文件的复制操作。"""
+    if os.name == "nt":
+        os.rename(src, dest)
+    else:
+        # 非 Windows 的源码测试同样避免 os.rename 静默覆盖现有文件。
+        os.link(src, dest)
+        try:
+            os.unlink(src)
+        except OSError:
+            os.unlink(dest)
+            raise
+
+
+def _check_location(folder, path):
+    if not folder or not _within(folder, path):
+        raise PathValidationError("路径已越出所选目录，已跳过")
+    # 不经链接、Windows 目录联接点或其他重解析点操作文件。
+    here = os.path.abspath(path)
+    root = os.path.normcase(os.path.abspath(folder))
+    while os.path.normcase(here) != root:
+        if os.path.lexists(here) and scanner.is_link(os.lstat(here)):
+            raise PathValidationError("路径中包含链接或目录联接点，已跳过")
+        parent = os.path.dirname(here)
+        if here == parent:
+            raise PathValidationError("路径不属于本次目录")
+        here = parent
+
+
+def check_unchanged(folder, path, identity):
+    _check_location(folder, path)
+    if not os.path.isfile(path):
+        raise PathValidationError("源文件不存在" if not os.path.exists(path) else "源路径不是文件，已跳过")
+    current = scanner.identity(path)
+    if identity and current != identity:
+        raise PathValidationError("文件已被替换或修改，请重新扫描后确认")
+    return current
+
+
+def _make_dirs(root, directory):
+    missing = []
+    here = directory
+    while not os.path.exists(here):
+        if os.path.normcase(here) == os.path.normcase(root):
+            raise FileNotFoundError("整理根目录已不存在")
+        missing.append(here)
+        here = os.path.dirname(here)
+    created = []
+    for path in reversed(missing):
+        _check_location(root, path)
+        try:
+            os.mkdir(path)
+            created.append(path)
+        except FileExistsError:
+            _check_location(root, path)
+    return created
+
+
+def _same_path(left, right):
+    return os.path.normcase(os.path.realpath(left)) == os.path.normcase(os.path.realpath(right))
+
+
+def _failure(e):
+    if isinstance(e, PathValidationError):
+        return str(e)
+    if isinstance(e, PermissionError):
+        return "文件正在被其他程序占用或无权限，已跳过"
+    return f"移动失败：{e}"
+
+
+@serialized
+def execute_archive(folder_id: int, folder_path: str, items: list) -> dict:
+    """每个文件先记录计划、再移动、最后确认实移，单条失败不影响其他文件。"""
     folder_path = os.path.abspath(folder_path)
     if not os.path.isdir(folder_path):
         return {"ok": False, "error": "目标目录不存在"}
-
     items = [it for it in items if it.get("path")]
     auto_rename = str(db.get_settings().get("auto_rename", "1")) == "1"
     batch_id = db.create_batch(folder_id, len(items))
     results = []
-    moved = failed = 0
+    moved = failed = skipped = 0
 
     for it in items:
         orig = os.path.abspath(it["path"])
-        target_folder = it.get("target_folder", "待人工确认")
-        # 归档前的 AI 建议目录：归档完成后用来识别“人工纠偏”，仅在执行时落库
-        ai_original_folder = (it.get("ai_original_folder") or "").strip()[:200]
-        if not _within(folder_path, orig):
-            msg = "源文件不在所选整理目录内，已拦截"
-            db.add_operation(batch_id, orig, "", target_folder, it.get("ai_reason", ""),
-                             it.get("is_duplicate", 0), it.get("duplicate_group", ""),
-                             "failed", msg)
-            results.append({"original_path": orig, "new_path": "", "status": "failed", "error": msg})
-            failed += 1
-            continue
+        target = it.get("target_folder") or "待人工确认"
+        suggested = (it.get("ai_original_folder") or "").strip()[:200]
+        reason = it.get("ai_reason", "")
+        group = it.get("duplicate_group", "")
+        duplicate = it.get("is_duplicate", 0)
+        decision = dict(it.get("decision") or {})
+        created = []
+        op_id = None
+        actual = False
         try:
-            rel = safe_rel_folder(target_folder)
+            identity = check_unchanged(folder_path, orig, it.get("identity"))
+            rel = safe_rel_folder(target)
             dest_dir = os.path.join(folder_path, rel)
-            if not _within(folder_path, dest_dir):
-                raise PathValidationError("目标目录越界，已拦截")
-        except PathValidationError as e:
-            db.add_operation(batch_id, orig, "", target_folder, it.get("ai_reason", ""),
-                             it.get("is_duplicate", 0), it.get("duplicate_group", ""),
-                             "failed", str(e))
-            results.append({"original_path": orig, "new_path": "", "status": "failed", "error": str(e)})
-            failed += 1
-            continue
-
-        if not os.path.isfile(orig):
-            msg = "源文件不存在" if not os.path.exists(orig) else "源路径不是文件，已跳过"
-            db.add_operation(batch_id, orig, "", target_folder, it.get("ai_reason", ""),
-                             it.get("is_duplicate", 0), it.get("duplicate_group", ""),
-                             "failed", msg)
-            results.append({"original_path": orig, "new_path": "", "status": "failed", "error": msg})
-            failed += 1
-            continue
-
-        try:
-            os.makedirs(dest_dir, exist_ok=True)
-            new_name = safe_filename(it.get("new_filename") or os.path.basename(orig), os.path.basename(orig))
+            original_name = os.path.basename(orig)
+            new_name = safe_filename(it.get("new_filename") or original_name, original_name)
+            if os.path.splitext(original_name)[1].lower() != os.path.splitext(new_name)[1].lower():
+                raise PathValidationError("请保留文件原来的扩展名")
             dest = os.path.join(dest_dir, new_name)
-            if os.path.exists(dest):
+            _check_location(folder_path, dest)
+            if _same_path(orig, dest):
+                msg = "已在目标位置，保留原文件名"
+                db.add_operation(batch_id, orig, dest, rel, reason, duplicate, group,
+                                 "skipped", msg, suggested, decision=decision)
+                results.append({"original_path": orig, "new_path": dest, "status": "skipped", "error": msg})
+                skipped += 1
+                continue
+            if os.path.lexists(dest):
                 if not auto_rename:
-                    raise FileExistsError("目标位置已存在同名文件（已关闭自动追加序号）")
+                    raise PathValidationError("目标位置已存在同名文件（已关闭自动追加序号）")
                 dest = ensure_unique_path(dest)
-            if os.path.normcase(os.path.realpath(dest)) == os.path.normcase(os.path.realpath(orig)):
-                raise FileExistsError("目标位置与源文件相同，已跳过")
-            shutil.move(orig, dest)
-
-            db.add_operation(batch_id, orig, dest, rel, it.get("ai_reason", ""),
-                             it.get("is_duplicate", 0), it.get("duplicate_group", ""),
-                             "moved", "", ai_original_folder=ai_original_folder)
+            created = _make_dirs(folder_path, dest_dir)
+            _check_location(folder_path, dest)
+            # 目标路径先入库，意外退出后仍可定位。冲突自动加序号不计为人工改名。
+            op_id = db.add_operation(batch_id, orig, dest, rel, reason, duplicate, group, "moving", "",
+                                     suggested, identity, created, decision)
+            check_unchanged(folder_path, orig, identity)
+            _move_file(orig, dest)
+            actual = True
+            db.record_move(op_id, decision)
             results.append({"original_path": orig, "new_path": dest, "status": "moved", "error": ""})
             moved += 1
-        except PermissionError:
-            msg = "文件正在被其他程序占用或无权限，已跳过"
-            db.add_operation(batch_id, orig, "", target_folder, it.get("ai_reason", ""),
-                             it.get("is_duplicate", 0), it.get("duplicate_group", ""), "failed", msg)
-            results.append({"original_path": orig, "new_path": "", "status": "failed", "error": msg})
-            failed += 1
-        except OSError as e:
-            msg = f"移动失败：{e}"
-            db.add_operation(batch_id, orig, "", target_folder, it.get("ai_reason", ""),
-                             it.get("is_duplicate", 0), it.get("duplicate_group", ""), "failed", msg)
-            results.append({"original_path": orig, "new_path": "", "status": "failed", "error": msg})
-            failed += 1
-        except Exception as e:  # 兜底，任何单文件异常都不中断整批
-            msg = f"未知错误：{e}"
-            db.add_operation(batch_id, orig, "", target_folder, it.get("ai_reason", ""),
-                             it.get("is_duplicate", 0), it.get("duplicate_group", ""), "failed", msg)
+        except Exception as exc:
+            if actual:
+                # 文件已移动，保留 moving 供下次启动核对，不把它误报为仍在原处。
+                logging.exception("移动后无法更新明细 #%s", op_id)
+                results.append({"original_path": orig, "new_path": dest, "status": "moved",
+                                "error": "文件已移动，历史记录待重新启动核对"})
+                moved += 1
+                continue
+            msg = _failure(exc)
+            if op_id is None:
+                db.add_operation(batch_id, orig, "", target, reason, duplicate, group,
+                                 "failed", msg, suggested, decision=decision)
+            else:
+                db.update_operation_status(op_id, "failed", msg)
+            _remove_empty_dirs(created, folder_path)
             results.append({"original_path": orig, "new_path": "", "status": "failed", "error": msg})
             failed += 1
 
-    db.finish_batch(batch_id, moved, "applied")
-    # 从真实落库的明细中提炼候选规则：只筛 moved 且 AI 原始目录与最终目录不同的文件
+    db.finish_batch(batch_id, moved, "applied" if moved else ("failed" if failed else "skipped"))
     suggestions = build_rule_suggestions(db.list_operations(batch_id), db.list_rules())
     return {
-        "ok": True,
-        "batch_id": batch_id,
-        "total": len(items),
-        "moved": moved,
-        "failed": failed,
-        "results": results,
-        "rule_suggestions": suggestions,
+        "ok": True, "batch_id": batch_id, "total": len(items), "moved": moved,
+        "failed": failed, "skipped": skipped, "results": results, "rule_suggestions": suggestions,
     }
 
 
-def _archive_dirs_for(new_path: str, folder_root: str) -> set:
-    """收集归档文件所在目录及其全部祖先目录（不包含整理根目录）。"""
+@serialized
+def recover_pending():
+    """只核对意外中断的操作记录，不在启动时主动移动用户文件。"""
+    with db.get_conn() as conn:
+        records = [dict(row) for row in conn.execute(
+            "SELECT * FROM file_operations WHERE op_status='moving'")]
+    for op in records:
+        try:
+            exact = (not os.path.lexists(op["original_path"])
+                     and scanner.identity(op["new_path"]) == op["file_identity"])
+        except OSError:
+            exact = False
+        if exact:
+            db.record_move(op["id"], json.loads(op["decision"]))
+        else:
+            db.update_operation_status(op["id"], "failed", "上次操作中断，请核对原位置和目标位置")
+    for batch_id in {row["batch_id"] for row in records}:
+        count = sum(o["op_status"] == "moved" for o in db.list_operations(batch_id))
+        db.finish_batch(batch_id, count, "applied" if count else "failed")
+
+
+def _created_dirs(batch_id):
+    """仅清理本批实际新建的目录；旧版没有证据的目录保留。"""
     dirs = set()
-    if not new_path or not folder_root:
-        return dirs
-    root = os.path.abspath(folder_root)
-    d = os.path.dirname(os.path.abspath(new_path))
-    while d and _within(root, d) and os.path.normcase(d) != os.path.normcase(root):
-        dirs.add(d)
-        parent = os.path.dirname(d)
-        if parent == d:
-            break
-        d = parent
+    for row in db.list_operations(batch_id):
+        if row["op_status"] in ("moved", "rolled_back", "rollback_failed"):
+            dirs.update(json.loads(row.get("created_dirs") or "[]"))
     return dirs
 
 
@@ -333,6 +418,7 @@ def _remove_empty_dirs(dirs: set, folder_root: str) -> list:
     root = os.path.abspath(folder_root)
     for d in sorted(dirs, key=lambda p: p.count(os.sep), reverse=True):
         try:
+            _check_location(root, d)
             if not os.path.isdir(d):
                 continue
             if not _within(root, d) or os.path.normcase(os.path.abspath(d)) == os.path.normcase(root):
@@ -340,7 +426,7 @@ def _remove_empty_dirs(dirs: set, folder_root: str) -> list:
             if not os.listdir(d):
                 os.rmdir(d)
                 removed.append(d)
-        except OSError:
+        except (OSError, PathValidationError):
             # 清理失败不影响撤回结果，目录留待用户后续处理
             continue
     return removed
@@ -353,12 +439,14 @@ def _sync_batch_status(batch_id: int, batch: dict = None) -> dict:
     restored = sum(1 for o in ops if o["op_status"] == "rolled_back")
     failed = sum(1 for o in ops if o["op_status"] == "rollback_failed")
 
-    if moved == 0 and failed == 0:
+    if failed and not restored:
+        status = "rollback_failed"
+    elif moved == 0 and failed == 0 and restored:
         status = "rolled_back"          # 本轮全部成功
     elif restored > 0 and (moved > 0 or failed > 0):
         status = "partially_rolled_back"  # 部分成功，剩余或失败条目仍可查看
     else:
-        status = "applied"             # 没有任何文件撤回成功
+        status = "applied"             # 仍有文件待撤回
 
     batch = batch or db.get_batch(batch_id)
     db.finish_batch(batch_id, batch["success_count"] if batch else 0, status)
@@ -379,6 +467,18 @@ def _restore_operation(op: dict, folder_root: str) -> dict:
         "error": "",
     }
 
+    try:
+        if not new_path or not original or not os.path.isdir(folder_root):
+            raise PathValidationError("整理根目录或文件路径缺失，请核对历史记录")
+        _check_location(folder_root, new_path)
+        _check_location(folder_root, original)
+        if os.path.isfile(new_path) and op.get("file_identity"):
+            if scanner.identity(new_path) != op["file_identity"]:
+                raise PathValidationError("归档文件已被替换或修改，已停止撤回，请人工核对")
+    except (PathValidationError, OSError) as exc:
+        result["error"] = str(exc)
+        db.update_operation_status(op["id"], "rollback_failed", str(exc))
+        return result
     if not new_path or not os.path.exists(new_path):
         msg = "目标文件已不存在或已被移动"
         db.update_operation_status(op["id"], "rollback_failed", msg)
@@ -412,7 +512,8 @@ def _restore_operation(op: dict, folder_root: str) -> dict:
 
         dest = ensure_restore_path(original)
         renamed = os.path.normcase(os.path.abspath(dest)) != os.path.normcase(os.path.abspath(original))
-        shutil.move(new_path, dest)
+        _check_location(folder_root, dest)
+        _move_file(new_path, dest)
         note = ""
         if renamed:
             note = f"原位置已存在同名文件，已恢复为「{os.path.basename(dest)}」"
@@ -424,7 +525,7 @@ def _restore_operation(op: dict, folder_root: str) -> dict:
         db.update_operation_status(op["id"], "rollback_failed", msg)
         result["error"] = msg
         return result
-    except OSError as e:
+    except (OSError, PathValidationError) as e:
         msg = f"撤回失败：{e}"
         db.update_operation_status(op["id"], "rollback_failed", msg)
         result["error"] = msg
@@ -444,6 +545,7 @@ def _batch_root(batch: dict, ops: list) -> str:
     return os.path.abspath(root) if root else ""
 
 
+@serialized
 def rollback_batch(batch_id: int) -> dict:
     """一键撤销：按 ID 倒序把 new_path 还原到 original_path，并清理空子目录。"""
     batch = db.get_batch(batch_id)
@@ -452,28 +554,26 @@ def rollback_batch(batch_id: int) -> dict:
     if batch["status"] == "rolled_back":
         return {"ok": False, "error": "该批次已撤销，无需重复操作"}
 
-    # 只处理仍处于 moved 的记录；ID 倒序保证后归档的文件先还原
+    # 成功项不重复撤回，允许释放占用后重试。
     ops = sorted(
-        [o for o in db.list_operations(batch_id) if o["op_status"] == "moved"],
+        [o for o in db.list_operations(batch_id) if o["op_status"] in ("moved", "rollback_failed")],
         key=lambda o: o["id"],
         reverse=True,
     )
     if not ops:
         state = _sync_batch_status(batch_id, batch)
         return {
-            "ok": True, "restored": 0, "failed": 0, "remaining": state["moved"],
+            "ok": True, "restored": 0, "failed": 0, "remaining": state["moved"] + state["failed"],
             "status": state["status"], "results": [], "cleaned_dirs": [],
             "message": "该批次没有可撤销的文件",
         }
 
     folder_root = _batch_root(batch, ops)
     results = []
-    touched_dirs = set()
+    touched_dirs = _created_dirs(batch_id)
     restored = failed = renamed = 0
 
     for op in ops:
-        # 即使目标文件已经丢失，也尝试清理其残留的空归档目录
-        touched_dirs |= _archive_dirs_for(op.get("new_path") or "", folder_root)
         item = _restore_operation(op, folder_root)
         results.append(item)
         if item["status"] == "rolled_back":
@@ -500,7 +600,7 @@ def rollback_batch(batch_id: int) -> dict:
         "ok": True,
         "restored": restored,
         "failed": failed,
-        "remaining": state["moved"],
+        "remaining": state["moved"] + state["failed"],
         "status": state["status"],
         "results": results,
         "cleaned_dirs": cleaned,
@@ -508,6 +608,7 @@ def rollback_batch(batch_id: int) -> dict:
     }
 
 
+@serialized
 def rollback_single_operation(op_id: int) -> dict:
     """撤回单条归档记录；成功后若批次下所有 moved 均已撤回，则同步批次为 rolled_back。"""
     op = db.get_operation(op_id)
@@ -516,11 +617,11 @@ def rollback_single_operation(op_id: int) -> dict:
     batch = db.get_batch(op["batch_id"])
     if not batch:
         return {"ok": False, "error": "批次不存在"}
-    if op["op_status"] != "moved":
+    if op["op_status"] not in ("moved", "rollback_failed"):
         return {"ok": False, "error": "该文件当前状态无法撤回（可能已被撤回或原本未移动）"}
 
     folder_root = _batch_root(batch, [op])
-    touched_dirs = _archive_dirs_for(op.get("new_path") or "", folder_root)
+    touched_dirs = _created_dirs(op["batch_id"])
     item = _restore_operation(op, folder_root)
     cleaned = _remove_empty_dirs(touched_dirs, folder_root)
     state = _sync_batch_status(op["batch_id"], batch)
@@ -540,7 +641,7 @@ def rollback_single_operation(op_id: int) -> dict:
         "ok": True,
         "restored": restored,
         "failed": failed,
-        "remaining": state["moved"],
+        "remaining": state["moved"] + state["failed"],
         "status": state["status"],
         "results": [item],
         "cleaned_dirs": cleaned,
