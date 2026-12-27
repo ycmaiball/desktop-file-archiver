@@ -143,6 +143,29 @@ class Finder(Index):
                 raise ValueError("请在文件夹中查看此类文件")
             return row["path"]
 
+    def version_candidates(self, ident):
+        """仅从同一已授权目录提示同名稿件，不为此遍历磁盘。"""
+        from version_store import family, MAX_GROUP
+        with self.connect() as con:
+            selected = self._get(con, ident)
+            signature = family(selected["name"])
+            paths = [selected["path"]]
+            if signature[0]:
+                rows = con.execute(_SELECT + """ WHERE i.source=? AND i.folder=? AND i.ext=? AND i.id<>?
+                                   ORDER BY i.mtime DESC""",
+                                   (selected["source"], selected["folder"], selected["ext"], selected["id"]))
+                for row in rows:
+                    if family(row["name"]) != signature:
+                        continue
+                    try:
+                        verify(row)
+                    except ValueError:
+                        continue
+                    paths.append(row["path"])
+                    if len(paths) == MAX_GROUP:
+                        break
+            return paths, selected["path"]
+
     def related(self, ident):
         with self.connect() as con:
             origin = self._get(con, ident)

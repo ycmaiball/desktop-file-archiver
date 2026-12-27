@@ -236,6 +236,7 @@ async function showFound(f) {
     <div class="find-actions">
       ${f.openable ? '<button class="btn primary sm" data-visit="open"><svg><use href="#i-open"/></svg>打开文件</button>' : ''}
       <button class="btn outline sm" data-visit="reveal"><svg><use href="#i-location"/></svg>定位文件</button>
+      <button class="btn ghost sm" id="findVersion" title="管理这个文件的版本"><svg><use href="#i-versions"/></svg>版本管理</button>
     </div>
     ${f.excerpt ? `<p class="find-excerpt">${findHighlight(f.excerpt, f.hits)}</p>` : ''}
     <div class="find-rel">关联文件 <span id="findRelCount"></span></div>
@@ -243,6 +244,7 @@ async function showFound(f) {
   pane.scrollTop = 0;
   if (back) $('#findBack').onclick = () => showFound(finder.selected);
   if (f.stale) return;
+  $('#findVersion').onclick = () => prepareVersionFiles('finder', f.id);
   $$('[data-visit]',pane).forEach(btn => btn.onclick = () =>
     findAction(() => findCall('visit_result', f.id, btn.dataset.visit === 'reveal')));
   try {

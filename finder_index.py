@@ -241,7 +241,9 @@ class Index:
     def _scan(self, con, source, root, recursive, content):
         cfg = db.get_settings()
         excluded = [DATA_DIR, db.DB_PATH, sys.executable, os.path.join(APP_HOME, "data"), self.path]
-        excluded += [str(p) + suffix for p in (db.DB_PATH, self.path) for suffix in ("-wal", "-shm", "-journal")]
+        versions = str(db.DB_PATH) + ".versions.sqlite3"
+        excluded.append(versions)
+        excluded += [str(p) + suffix for p in (db.DB_PATH, self.path, versions) for suffix in ("-wal", "-shm", "-journal")]
         scan = scanner.scan_folder(root, ignore_exts=cfg["ignore_exts"].split(","),
                                    recursive=recursive, skip_empty=cfg["skip_empty"] == "1",
                                    exclude=excluded, read_content=False, cancelled=self._cancel.is_set)

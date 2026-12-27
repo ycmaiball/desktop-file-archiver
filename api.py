@@ -17,6 +17,7 @@ import ai_client
 import credentials
 import db
 from finder import Finder
+from version_store import Versions
 import finder_query
 import organizer
 import sample_gen
@@ -119,6 +120,7 @@ class Api:
         organizer.recover_pending()
         self._review = Review(self._settings)
         self._finder = Finder()
+        self._versions = Versions()
 
     def _attach_window(self, window):
         self._window = window
@@ -309,7 +311,7 @@ class Api:
             vision_enabled=str(settings.get("vision_enabled", "0")) == "1",
             read_content=False,
             exclude=[DATA_DIR, sys.executable, os.path.join(APP_HOME, "data"),
-                     *(str(p) + suffix for p in (db.DB_PATH, self._finder.path)
+                     *(str(p) + suffix for p in (db.DB_PATH, self._finder.path, self._versions.path)
                        for suffix in ("", "-journal", "-wal", "-shm"))],
         )
         if not result.get("ok"):
@@ -340,10 +342,13 @@ class Api:
     def local_analyze(self, revision):
         return self._review.local(revision)
 
+    def _sync_moves(self, result):
+        return self._versions.sync_moves(self._finder.sync_moves(result))
+
     @api_method
     def execute_archive(self, revision, items):
         with self._finder.exclusive():
-            return self._finder.sync_moves(self._review.execute(revision, items))
+            return self._sync_moves(self._review.execute(revision, items))
 
     @api_method
     def list_batches(self):
@@ -359,12 +364,12 @@ class Api:
     @api_method
     def rollback(self, batch_id):
         with self._finder.exclusive():
-            return self._finder.sync_moves(organizer.rollback_batch(int(batch_id)))
+            return self._sync_moves(organizer.rollback_batch(int(batch_id)))
 
     @api_method
     def rollback_single_operation(self, op_id):
         with self._finder.exclusive():
-            return self._finder.sync_moves(organizer.rollback_single_operation(int(op_id)))
+            return self._sync_moves(organizer.rollback_single_operation(int(op_id)))
 
     @api_method
     def delete_batch(self, batch_id):
@@ -425,6 +430,76 @@ class Api:
     def visit_result(self, ident, reveal=False):
         path = self._finder.locate(ident, reveal is True)
         return self.reveal_file(path) if reveal is True else self.open_file(path)
+
+    # 文件版本管理。只接受原生对话框的选择、已核对的索引记录或已有的工作文件。
+    def _pick_version_files(self, multiple):
+        if not self._window:
+            return []
+        picked = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=multiple)
+        if not picked:
+            return []
+        return list(picked) if isinstance(picked, (list, tuple)) else [picked]
+
+    @api_method
+    def version_library(self, doc=0):
+        return self._versions.library(doc)
+
+    @api_method
+    def prepare_versions(self, mode, ident=0):
+        if mode == "save":
+            return self._versions.prepare(doc=int(ident))
+        if mode == "finder":
+            paths, focus = self._finder.version_candidates(ident)
+            return self._versions.prepare(paths, focus=focus)
+        if mode == "demo":
+            parent = self._pick_folder()
+            paths = sample_gen.generate_version_files(parent) if parent else []
+        elif mode in ("pick", "relink"):
+            paths = self._pick_version_files(mode == "pick")
+        else:
+            raise ValueError("请重新选择文件来源")
+        if not paths:
+            return {"ok": True, "cancelled": True}
+        return self._versions.prepare(paths, int(ident) if mode == "relink" else 0,
+                                      relink=mode == "relink")
+
+    @api_method
+    def save_versions(self, token, selected, working, note=""):
+        with self._finder.exclusive():
+            return self._versions.save(token, selected, working, note)
+
+    @api_method
+    def compare_versions(self, before, after):
+        return self._versions.compare(before, after)
+
+    @api_method
+    def edit_version(self, rev, note, final=False):
+        return self._versions.annotate(rev, note, final)
+
+    @api_method
+    def remove_version(self, doc, rev, newest):
+        return self._versions.remove(doc, rev, newest)
+
+    @api_method
+    def restore_version(self, rev):
+        folder = self._pick_folder()
+        if not folder:
+            return {"ok": True, "cancelled": True}
+        with self._finder.exclusive():
+            return self._versions.restore(rev, folder)
+
+    @api_method
+    def locate_working_file(self, doc):
+        return self.reveal_file(self._versions.locate(doc))
+
+    @api_method
+    def version_auto(self, doc, enabled):
+        return self._versions.set_auto(doc, enabled)
+
+    @api_method
+    def check_versions(self):
+        with self._finder.exclusive():
+            return self._versions.tick()
 
     @api_method
     def get_stats(self):

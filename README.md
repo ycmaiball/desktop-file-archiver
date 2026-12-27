@@ -1,8 +1,19 @@
 # 桌面文件智能归档管家
 
-实验报告名叫“实验三 · 递归与迭代.docx”，只记得上个月写过二叉树，该怎么找？在 **智能寻档** 输入“上个月写的二叉树实验报告”，可以按正文和修改时间找到它，再沿着共同关键词找到源码、笔记和课件。
+老师要你补交上周的实验报告，目录里却有初稿、修订版、终版和“终版(1)”。归档管家能把这些稿件收进一条版本记录，逐行核对变化，标记真正提交的版本。取回旧稿时另存副本，今天的修改照常保留。
 
-**Windows x64 · v1.5.0**　[下载 MSI 安装版](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.5.0/desktop-file-archiver-v1.5.0.msi) · [下载 EXE 便携版](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.5.0/desktop-file-archiver-v1.5.0.exe) · [练习与说明材料](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.5.0/desktop-file-archiver-v1.5.0-materials.zip) · [版本说明与校验值](https://github.com/ycmaiball/desktop-file-archiver/releases/tag/v1.5.0)
+**Windows x64 · v1.6.0**　[下载 MSI 安装版](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.0/desktop-file-archiver-v1.6.0.msi) · [下载 EXE 便携版](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.0/desktop-file-archiver-v1.6.0.exe) · [练习与说明材料](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.0/desktop-file-archiver-v1.6.0-materials.zip) · [版本说明与校验值](https://github.com/ycmaiball/desktop-file-archiver/releases/tag/v1.6.0)
+
+![版本对比显示实验报告从 V02 到 V03 的两处新增和一处修改](docs/screenshot-versions-diff.png)
+
+## 试用文件版本管理
+
+1. 打开 **版本管理 → 用示例试一试**。程序在新目录生成 4 份虚构实验报告。核对清单，指定一份工作文件，填入备注，点 **确认收录**。
+2. 连续相同的修订稿和副本只保留一次。打开 **版本对比**，在 V02 与 V03 之间核对 1 处修改和 2 处新增。点击 **取回 V02 副本**，选择目录并查看校验结果。
+3. 在 **版本记录 → 备注与定稿** 标记已提交的一稿。继续编辑后，点 **保存新版本**。即使有了更新的版本，定稿标记仍保留在你选的那一稿。
+4. 自己的文件可以通过 **添加文件** 多选收录，也可从 **智能寻档 → 版本管理** 核对同目录中名称相近的稿件。自动保存默认关闭，逐个文件开启。
+
+完整版本以明文保存在本机。请避开敏感文件，重要资料另做异地备份。[操作说明与支持范围](docs/版本管理.md) · [导入旧稿](docs/screenshot-versions-choice.png) · [版本时间线](docs/screenshot-versions.png)
 
 ![智能寻档按二叉树找到 5 份资料。选中报告后可查看命中段落和 4 份关联材料。](docs/screenshot-finder.png)
 
@@ -35,6 +46,7 @@
 
 | 操作 | 处理范围 |
 | --- | --- |
+| 保存、比较、恢复文件版本 | 仅在本机进行。明确收录的文件会保存完整内容，自动保存只检查单独开启的工作文件。 |
 | 建立索引、本地搜索、关联文件 | 本机 SQLite 检索。仅收录手动选择的目录，允许按名称检索，或额外读取支持的正文与图片底色。 |
 | AI 扩展词 | 逐次确认后向配置的模型发送输入的搜索词和固定任务提示。程序不附加文件、路径、索引和结果。模型生成的词在本机匹配。 |
 | 选择目录、本地规则整理 | 本机读取名称、大小、修改时间和文件标识，应用个人规则或后缀分类。扫描不会自动调用模型。 |
@@ -60,7 +72,7 @@
 
 ## 从旧版升级
 
-v1.4.0 的历史和规则继续可用。原归档目录不会自动进入寻档。首次进入寻档时在原数据库旁建立独立的 `archiver.db.finder.sqlite3`。卸载保留本机数据，如需清理，请先在“管理索引”移除对应目录。
+v1.5.0 的寻档索引、历史和规则继续可用。升级不会自动收录旧文件。版本库在数据目录新建 `archiver.db.versions.sqlite3`，与寻档索引分开。卸载保留版本库。如需移走或复制数据库，先退出应用。原归档目录不会自动进入寻档。首次进入寻档时在原数据库旁建立独立的 `archiver.db.finder.sqlite3`。卸载保留本机数据，如需清理，请先在“管理索引”移除对应目录。
 
 退出旧版，在 **规则与设置** 核对数据库位置并备份 `data`。继续使用便携版时把新 EXE 放在原程序目录。MSI 默认使用 `%LOCALAPPDATA%\DesktopFileArchiver\data`，不会主动搜索别处的便携库。如果要转移历史，先退出两个版本，复制备份到空的目标数据目录，避免覆盖已有库。旧记录缺少新版本的原件标识和决策快照，撤回前需自行核对。
 
@@ -71,8 +83,9 @@ v1.4.0 的历史和规则继续可用。原归档目录不会自动进入寻档�
 | 路径 | 职责 |
 | --- | --- |
 | `main.py`、`api.py`、`ui/` | 桌面窗口、页面与本机接口，界面资源随包分发 |
-| `scanner.py`、`sample_gen.py` | 扫描元数据、提取节选、压缩图片和生成三类练习 |
+| `scanner.py`、`sample_gen.py` | 扫描元数据、提取节选、压缩图片和生成四类练习 |
 | `finder_index.py`、`finder_query.py`、`finder.py` | 管理本地索引，解释时间、类型和关键词，展示匹配和关联理由 |
+| `version_store.py`、`version_diff.py`、`ui/versions.js` | 快照留存、内容去重、自动保存、差异预览和校验恢复 |
 | `review_session.py` | 保存本次预览，核对一次性授权、选择和修改，生成归档报告 |
 | `planner.py`、`ai_client.py` | 日期筛选、按编号请求资料、分轮规划、校验建议、匹配本机规则 |
 | `organizer.py`、`db.py` | 路径与身份核对，移动与撤回，五张 SQLite 表和旧库迁移 |
@@ -90,7 +103,7 @@ py -3.12 -m venv .venv
 ```
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest test_file_safety test_review test_finder
+.\.venv\Scripts\python.exe -m unittest test_file_safety test_review test_finder test_versions
 .\.venv\Scripts\python.exe smoke_test.py
 .\.venv\Scripts\python.exe test_agent_vision.py
 .\.venv\Scripts\python.exe build_exe.py
@@ -99,13 +112,13 @@ py -3.12 -m venv .venv
 
 最后一步指定含 `candle.exe` 和 `light.exe` 的 WiX 3.14 工具目录。`build.bat` 可直接构建便携版，设置 WiX 安装根目录变量 `WIX` 后也会构建 MSI。`dist/` 生成的文件不提交到 Git。
 
-界面测试需要 Node.js、Playwright 和 Edge。设置 `PYTHON_EXE` 为已装依赖的 Python 路径后运行 `node tests/ui.cjs`。脚本在临时目录通过标准输入连接真实 Python 接口，使用固定模型回复，覆盖授权、核对、纠偏、移动、撤回、故障与取消、寻档练习、关联跳转、扩词确认、索引管理及小窗口布局。浏览器打开 `ui/index.html?preview` 只加载演示数据。
+界面测试需要 Node.js、Playwright 和 Edge。设置 `PYTHON_EXE` 为已装依赖的 Python 路径后运行 `node tests/ui.cjs`。脚本在临时目录通过标准输入连接真实 Python 接口，使用固定模型回复，覆盖授权、核对、纠偏、移动、撤回、故障与取消、寻档练习、关联跳转、扩词确认、索引管理、版本收录与恢复、定稿标记、差异对比及小窗口布局。浏览器打开 `ui/index.html?preview` 只加载演示数据。
 
-[v1.5.0 Windows 运行记录](https://github.com/ycmaiball/desktop-file-archiver/actions/runs/52063753826)显示，45 个单元测试、64 项基础自检和 21 项指令与视觉检查均通过。测试机还验证了安装、开始菜单、WebView2 启动、8 份文档和 2 张图片的解析、PDF 正文检索、卸载及数据库保留。静默安装到启动自检完成用时 16.92 秒，仅代表该次运行。
+[v1.6.0 Windows 运行记录](https://github.com/ycmaiball/desktop-file-archiver/actions/runs/52094546783)显示 61 个单元测试、64 项基础自检和 21 项指令与视觉检查均已通过。托管测试机成功验证安装、菜单入口、WebView2 启动、PDF 寻档、重复稿件识别、版本对比、恢复副本及卸载后保留数据。本次静默安装至启动自检完成用时 21.02 秒，仅代表该测试环境。
 
 ## 课程材料
 
-- [v1.5.0 智能寻档说明](docs/智能寻档.md) · [操作与验收](docs/演示与验收.md)
+- [v1.6.0 版本管理说明](docs/版本管理.md) · [v1.5.0 智能寻档说明](docs/智能寻档.md) · [操作与验收](docs/演示与验收.md)
 - v1.4.0 作品说明快照　[Word](docs/作品说明文档.docx) · [PDF](docs/作品说明文档.pdf)
 - v1.4.0 AI 使用说明快照　[Word](docs/AI使用说明.docx) · [PDF](docs/AI使用说明.pdf)
 - [版本记录](CHANGELOG.md) · [MIT 许可](LICENSE)

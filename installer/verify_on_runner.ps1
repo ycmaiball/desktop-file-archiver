@@ -50,6 +50,9 @@ try {
     if (!(Select-String -LiteralPath $log -Pattern 'PROBE_FINDER body=ok fts=True' -Quiet)) {
         throw 'Full-text search self-test failed.'
     }
+    if (!(Select-String -LiteralPath $log -Pattern 'PROBE_VERSIONS saved=3 skipped=1 diff=ok restore=ok' -Quiet)) {
+        throw 'File history self-test failed.'
+    }
     Write-Output "PASS install and WebView2 self-test in $($timer.Elapsed.TotalSeconds) seconds"
 } finally {
     Invoke-ArchiverPackage '/x'

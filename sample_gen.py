@@ -433,3 +433,25 @@ def generate_finder_folder(parent):
     draw.text((45, 750), "17:00  /  图书馆南门集合", font=_load_font(23), fill="white")
     poster.save(os.path.join(folder, "摄影社活动海报.png"))
     return folder
+
+
+def generate_version_files(parent):
+    """四份虚构作业，包括一个内容完全相同的副本。"""
+    import time
+    folder = _unique_path(os.path.join(os.path.abspath(parent), "版本练习 · 实验报告"))
+    os.mkdir(folder)
+    title = "# 二叉树遍历实验报告\n\n"
+    first = title + "实验目标　掌握前序遍历。\n实验方法　使用递归。\n待补充测试结果。\n"
+    second = title + "实验目标　对比递归和迭代。\n实验方法　递归与显式栈。\n测试结果　示例树输出 A B C。\n"
+    third = (title + "实验目标　对比递归和迭代。\n实验方法　使用递归和显式栈，先将右子树压栈。\n"
+             "测试结果　示例树输出 A B C。\n边界测试　空树返回空序列，单节点输出根节点。\n"
+             "结论　两种方法均访问每个节点一次，时间复杂度为 O(n)。\n")
+    files = []
+    for i, (suffix, body) in enumerate([("初稿", first), ("v2", second), ("v2(1)", second), ("终版", third)]):
+        path = os.path.join(folder, f"二叉树实验报告_{suffix}.md")
+        with open(path, "x", encoding="utf-8") as file:
+            file.write(body)
+        stamp = time.time() - (4 - i) * 3600
+        os.utime(path, (stamp, stamp))
+        files.append(path)
+    return files
