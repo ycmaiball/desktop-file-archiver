@@ -27,8 +27,14 @@ try {
         throw 'MSI content does not match portable EXE.'
     }
     if (!(Test-Path -LiteralPath $shortcut)) { throw 'Start menu shortcut missing.' }
-    $shell = New-Object -ComObject WScript.Shell
-    if ($shell.CreateShortcut($shortcut).TargetPath -ne $installed) { throw 'Shortcut target mismatch.' }
+    # 用 Unicode Shell 接口解析 .lnk。相同文件的长路径与 8.3 路径可能不同。
+    $shell = New-Object -ComObject Shell.Application
+    $menu = $shell.NameSpace([IO.Path]::GetDirectoryName($shortcut))
+    $entry = $menu.ParseName([IO.Path]::GetFileName($shortcut))
+    $target = $entry.GetLink.Path
+    Write-Output "Start menu target [$target] expected [$installed]"
+    python -c "import os,sys; sys.exit(0 if os.path.samefile(sys.argv[1],sys.argv[2]) else 1)" $target $installed
+    if ($LASTEXITCODE) { throw 'Shortcut target mismatch.' }
     Write-Output 'PASS installed executable and Start menu shortcut'
     $env:ARCHIVER_PROBE = '1'
     $env:ARCHIVER_PROBE_SAMPLES = '1'

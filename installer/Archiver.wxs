@@ -21,7 +21,7 @@
                              Value="[ProductVersion]" Type="string" KeyPath="yes" />
               <RemoveFolder Id="AppDir" On="uninstall" />
               <Shortcut Id="StartShortcut" Directory="ProgramMenuFolder" Name="桌面文件智能归档管家"
-                        Target="[#AppExe]" WorkingDirectory="INSTALLFOLDER" Icon="ArchiverIcon" />
+                        Target="[INSTALLFOLDER]desktop-file-archiver.exe" WorkingDirectory="INSTALLFOLDER" Icon="ArchiverIcon" />
             </Component>
           </Directory>
       </Directory>
