@@ -6,10 +6,12 @@
   <title>桌面文件智能归档管家</title>
   <link rel="stylesheet" href="style.css" />
   <link rel="stylesheet" href="finder.css" />
+  <link rel="stylesheet" href="versions.css" />
 </head>
 <body>
   <!-- 内联 SVG 图标库（完全离线，不使用任何 CDN） -->
   <svg class="sprite" aria-hidden="true">
+    <symbol id="i-versions" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3 2 8l10 5 10-5Z M2 12l10 5 10-5M2 16l10 5 10-5"/></g></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
     <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M7 12h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
     <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
@@ -53,6 +55,9 @@
         <button class="nav-item" data-page="finder">
           <svg><use href="#i-search"></use></svg><span>智能寻档</span>
         </button>
+        <button class="nav-item" data-page="versions">
+          <svg><use href="#i-versions"/></svg><span>版本管理</span>
+        </button>
         <button class="nav-item" data-page="history">
           <svg><use href="#i-chart"></use></svg><span>历史与统计</span>
         </button>
@@ -64,7 +69,7 @@
       <div class="sidebar-foot">
         <div class="ai-status" id="aiStatus"><span class="dot"></span><span class="txt">检测中…</span></div>
         <div class="offline-tip" id="offlineTip">数据本地存储 · SQLite</div>
-      <div class="version"><span>个人标志性成果</span><b>v1.5.0</b></div>
+      <div class="version"><span>个人标志性成果</span><b>v1.6.0</b></div>
       </div>
     </aside>
 
@@ -79,6 +84,10 @@
           <span id="findStats"></span>
           <button class="btn ghost sm" id="findManage"><svg><use href="#i-folder"/></svg>管理索引</button>
           <button class="btn outline sm" data-find-add><svg><use href="#i-plus"/></svg>添加目录</button>
+        </div>
+        <div class="v-tools">
+          <button class="btn ghost sm" id="vRefresh"><svg><use href="#i-refresh"/></svg>刷新状态</button>
+          <button class="btn primary" data-v-pick><svg><use href="#i-plus"/></svg>添加文件</button>
         </div>
         <div class="topbar-mark">
           <span class="topbar-seal" aria-hidden="true">本<br />机</span>
@@ -316,6 +325,51 @@
         </div>
       </section>
 
+      <section class="page" id="page-versions" aria-label="版本管理">
+        <div id="vIntro" hidden>
+          <div class="find-cover">
+            <div class="find-cover-copy">
+              <div class="find-label">个人档案室　 /　 版本管理</div>
+              <h2>哪一稿，才是<br />当时交的那一稿？</h2>
+              <p>把初稿、修订稿和提交稿放在一起。<br />对比修改内容，给定稿做标记，随时取回旧版。</p>
+              <div class="find-actions">
+                <button class="btn primary lg" data-v-pick><svg><use href="#i-plus"/></svg>添加文件</button>
+                <button class="btn outline lg" data-v-demo>用示例试一试</button>
+              </div>
+            </div>
+            <div class="v-paper" aria-hidden="true">
+              <div><b>V01</b>　初稿</div>
+              <div><b>V02</b>　修订稿</div>
+              <div><b>V03</b>　实验报告 <em>定稿</em>
+                <i></i><i></i><i></i><i></i>
+              </div>
+            </div>
+          </div>
+          <div class="find-notes">
+            <article><b>01　收集旧稿</b><p>一次选中同一文件的多个稿件，指定今后继续修改的工作文件。</p></article>
+            <article><b>02　保存进度</b><p>给修改写一句备注。需要时，单独为工作文件开启自动保存。</p></article>
+            <article><b>03　取回旧版</b><p>每次都在所选位置生成新副本，即使原件已丢失也能恢复。</p></article>
+          </div>
+        </div>
+        <div id="vDesk" hidden>
+          <aside class="v-library">
+            <div class="v-lib-title"><strong>我的文件</strong><span id="vCount"></span></div>
+            <input type="search" id="vQuery" aria-label="筛选文件名" placeholder="按名称或路径筛选" maxlength="160" />
+            <div id="vFiles"></div>
+            <div class="v-lib-foot"><p id="vUsage"></p><button class="find-link" data-v-demo>生成练习稿件</button></div>
+          </aside>
+          <div class="v-book">
+            <div id="vWorking"></div>
+            <div class="v-tabs">
+              <button id="vHistory">版本记录</button>
+              <button id="vCompare">版本对比</button>
+              <span id="vTabNote"></span>
+            </div>
+            <div id="vView"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- ============ 历史与统计 ============ -->
       <section class="page" id="page-history">
         <div class="stat-grid">
@@ -533,6 +587,7 @@
 
   <script src="review.js"></script>
   <script src="finder.js"></script>
+  <script src="versions.js"></script>
   <script src="app.js"></script>
   <script>
     // 仅用于开发者浏览器预览（加 ?preview 参数时加载假数据，打包后不会触发）

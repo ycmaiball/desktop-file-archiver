@@ -113,6 +113,7 @@ function closeModal() {
 const PAGE_META = {
   archive: ['智能归档', '先勾选文件，确认分析范围后应用指令'],
   finder: ['智能寻档', '从本机索引查找文件，查看命中内容和关联材料'],
+  versions: ['版本管理', '为重要修改留存副本，比较不同稿件，取回旧版'],
   history: ['历史与统计', '查看归档批次、分类分布与已归档文件'],
   settings: ['规则与设置', '配置自定义规则与 AI 接口'],
 };
@@ -124,6 +125,7 @@ function showPage(name) {
   $('#pageSub').textContent = m[1];
   $('.content').scrollTop = 0;
   if (name === 'finder') loadFinder();
+  if (name === 'versions') loadVersions();
   if (name === 'history') loadHistory();
   if (name === 'settings') renderSettings();
 }
@@ -197,6 +199,7 @@ async function init() {
 function bindEvents() {
   bindReviewEvents();
   bindFinderEvents();
+  bindVersionEvents();
   $$('.nav-item').forEach((btn) => btn.addEventListener('click', () => showPage(btn.dataset.page)));
 
   // 归档页

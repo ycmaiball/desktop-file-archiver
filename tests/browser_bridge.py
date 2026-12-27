@@ -55,6 +55,7 @@ def main(root):
     ai_client.chat_completion = answer
     app = api.Api()
     app._pick_folder = lambda *args: str(root)
+    app._pick_version_files = lambda multiple: [str(root / "归档练习 · 同后缀对照" / "附件_01.txt")]
     app.open_file = app.reveal_file = lambda path: {"ok": Path(path).is_file()}
     app.save_settings({"api_base_url": "http://127.0.0.1:11434/v1", "model_name": "demo-local"})
     allowed = {"get_bootstrap", "get_stats", "list_rules", "list_folders", "generate_samples",
@@ -63,7 +64,9 @@ def main(root):
                "add_rule", "list_batches", "batch_detail", "search", "rollback",
                "rollback_single_operation", "finder_status", "choose_source", "index_folder",
                "refresh_index", "index_progress", "remove_index", "find_files",
-               "expand_search", "related_files", "visit_result"}
+               "expand_search", "related_files", "visit_result", "version_library", "prepare_versions",
+               "save_versions", "compare_versions", "edit_version", "remove_version", "version_auto",
+               "check_versions", "restore_version", "locate_working_file", "reveal_file"}
     alias = r"D:\演示材料"
 
     def translate(obj, src, dst):

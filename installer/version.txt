@@ -1,15 +1,15 @@
 VSVersionInfo(
-  ffi=FixedFileInfo(filevers=(1, 5, 0, 0), prodvers=(1, 5, 0, 0),
+  ffi=FixedFileInfo(filevers=(1, 6, 0, 0), prodvers=(1, 6, 0, 0),
       mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([StringTable('080404B0', [
       StringStruct('CompanyName', 'The Desktop File Archiver Authors'),
       StringStruct('FileDescription', '桌面文件智能归档管家'),
-      StringStruct('FileVersion', '1.5.0.0'),
+      StringStruct('FileVersion', '1.6.0.0'),
       StringStruct('InternalName', 'desktop-file-archiver'),
       StringStruct('OriginalFilename', 'desktop-file-archiver.exe'),
       StringStruct('ProductName', '桌面文件智能归档管家'),
-      StringStruct('ProductVersion', '1.5.0')
+      StringStruct('ProductVersion', '1.6.0')
     ])]),
     VarFileInfo([VarStruct('Translation', [2052, 1200])])
   ]

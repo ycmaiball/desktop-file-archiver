@@ -152,8 +152,38 @@
   ].map(([name,excerpt],i)=>({id:i+1, name, path:demoRoot+'\\'+name, excerpt,
     modified:'2026-12-01 10:25', ext:name.slice(name.lastIndexOf('.')), hits:[],
     reasons:['模拟线索'], size:'演示', openable:false}));
+  const drafts = ['初稿','v2','终版'].map((label,i) => {
+    const name='二叉树实验报告_'+label+'.md';
+    return {id:i+1,seq:i+1,name,path:demoRoot+'\\'+name, sha:'演示内容 '+(i+1),
+      size:100+i*60, modified:'2026-12-01 1'+i+':15',captured:'2026-12-01 15:00'};
+  });
+  let versionsMock=[],autoMock=false;
+  const previewOnly=()=>p({ok:false,error:'浏览器预览不会操作磁盘，请在桌面版试用此功能'});
   window.pywebview = {
     api: {
+      version_library: () => {
+        const top=versionsMock[0];
+        const active=top?{id:1,name:top.name,path:top.path,state:'saved',auto_save:autoMock,
+          count:versionsMock.length,newest:top.id,final_seq:versionsMock.find(x=>x.final)?.seq}:null;
+        return p({ok:true,active,documents:active?[active]:[],items:versionsMock,count:versionsMock.length,
+          bytes:versionsMock.reduce((n,v)=>n+v.size,0)});
+      },
+      prepare_versions:mode=>p({ok:true,token:'preview',working:mode==='save'?0:2,files:mode==='save'?[drafts[2]]:drafts}),
+      save_versions:(_,selected,index,note)=>{
+        if(versionsMock.length) return p({ok:true,doc:1,added:0,skipped:1});
+        versionsMock=drafts.filter((x,i)=>selected.includes(i)).map((x,i)=>({...x,note:i===index?note:''})).reverse();
+        return p({ok:true,doc:1,added:versionsMock.length,skipped:0});
+      },
+      compare_versions:(a,b)=>p({ok:true,mode:'text',delta:(b-a)*60,counts:{changed:1,removed:0,added:0},
+        rows:[{kind:'changed',old:2,new:2,left:'使用递归。',right:'使用递归与显式栈。'}]}),
+      check_versions:()=>p({ok:true,added:0,paused:0}),
+      version_auto:(_,enabled)=>{autoMock=enabled;return p({ok:true});},
+      edit_version:(rev,note,final)=>{
+        versionsMock.forEach(x=>{if(final)x.final=false;if(x.id===rev)Object.assign(x,{note,final});});
+        return p({ok:true});
+      },
+      remove_version:(_,rev)=>{versionsMock=versionsMock.filter(x=>rev && x.id!==rev);return p({ok:true});},
+      restore_version:previewOnly,locate_working_file:previewOnly,
       finder_status: () => p({ok:true, sources:demoSource?[demoSource]:[], fts:true}),
       choose_source: () => p({ok:true, root:demoRoot, token:'preview'}),
       index_folder: (_,recursive,content) => {

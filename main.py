@@ -90,6 +90,8 @@ def _probe(window):
             "!!document.querySelector('#page-history.active') && "
             "typeof window.pywebview.api.prepare_analysis === 'function' && "
             "typeof window.pywebview.api.find_files === 'function' && "
+            "typeof window.pywebview.api.compare_versions === 'function' && "
+            "typeof loadVersions === 'function' && "
             "typeof loadFinder === 'function' && typeof runAnalyze === 'function'"
         )
         if not ok:
@@ -97,7 +99,8 @@ def _probe(window):
         # 仅在发布测试指定了独立空库时，验证包内的文档依赖及真实 JS 参数传递。
         if os.environ.get("ARCHIVER_PROBE_SAMPLES") == "1" and os.environ.get("ARCHIVER_DB"):
             _probe_samples(window)
-        logging.info("PROBE_OK bootstrap history review finder")
+            _probe_versions(window)
+        logging.info("PROBE_OK bootstrap history review finder versions")
     except Exception:
         logging.exception("PROBE_FAILED")
     finally:
@@ -141,6 +144,44 @@ def _probe_samples(window):
             raise RuntimeError("打包后扫描预览或正文寻档未就绪")
         finally:
             index.remove(source)
+
+
+def _probe_versions(window):
+    """只使用探针生成的临时材料，验证打包后的 BLOB 读写、桥接比较和恢复。"""
+    from pathlib import Path
+    import tempfile
+    import time
+    from version_store import Versions
+    from sample_gen import generate_version_files
+
+    with tempfile.TemporaryDirectory() as root:
+        root = os.path.realpath(root)
+        paths = generate_version_files(root)
+        versions = Versions()
+        choice = versions.prepare(paths)
+        result = versions.save(choice["token"], [0, 1, 2, 3], 3, "自测")
+        doc = result["doc"]
+        items = versions.library(doc)["items"]
+        try:
+            if len(items) != 3 or result["skipped"] != 1:
+                raise RuntimeError("版本去重自检失败")
+            second, last = items[1]["id"], items[0]["id"]
+            recovered = versions.restore(items[-1]["id"], root)
+            if Path(recovered["path"]).read_bytes() != Path(paths[0]).read_bytes():
+                raise RuntimeError("恢复版本内容不一致")
+            window.evaluate_js(
+                "window.__versionTest=false;"
+                "document.querySelector('.nav-item[data-page=versions]').click();"
+                f"(async()=>{{const r=await window.pywebview.api.compare_versions({second},{last});"
+                "window.__versionTest=!!(r.ok && r.counts.added===2 && r.counts.changed===1);})();")
+            for _ in range(100):
+                if window.evaluate_js("window.__versionTest && !!document.querySelector('#page-versions.active .v-row')"):
+                    logging.info("PROBE_VERSIONS saved=3 skipped=1 diff=ok restore=ok")
+                    return
+                time.sleep(.1)
+            raise RuntimeError("版本管理界面或差异比较自检失败")
+        finally:
+            versions.remove(doc, 0, items[0]["id"])
 
 
 def main():
