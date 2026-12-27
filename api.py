@@ -308,7 +308,7 @@ class Api:
             skip_empty=str(settings.get("skip_empty", "0")) == "1",
             vision_enabled=str(settings.get("vision_enabled", "0")) == "1",
             read_content=False,
-            exclude=[DATA_DIR, db.DB_PATH, sys.executable, os.path.join(APP_HOME, "data"),
+            exclude=[DATA_DIR, sys.executable, os.path.join(APP_HOME, "data"),
                      *(str(p) + suffix for p in (db.DB_PATH, self._finder.path)
                        for suffix in ("", "-journal", "-wal", "-shm"))],
         )

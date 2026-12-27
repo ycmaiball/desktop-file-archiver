@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>桌面文件智能归档管家</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="finder.css" />
 </head>
 <body>
   <!-- 内联 SVG 图标库（完全离线，不使用任何 CDN） -->
@@ -49,6 +50,9 @@
         <button class="nav-item active" data-page="archive">
           <svg><use href="#i-scan"></use></svg><span>智能归档</span>
         </button>
+        <button class="nav-item" data-page="finder">
+          <svg><use href="#i-search"></use></svg><span>智能寻档</span>
+        </button>
         <button class="nav-item" data-page="history">
           <svg><use href="#i-chart"></use></svg><span>历史与统计</span>
         </button>
@@ -60,7 +64,7 @@
       <div class="sidebar-foot">
         <div class="ai-status" id="aiStatus"><span class="dot"></span><span class="txt">检测中…</span></div>
         <div class="offline-tip" id="offlineTip">数据本地存储 · SQLite</div>
-      <div class="version"><span>个人标志性成果</span><b>v1.4.0</b></div>
+      <div class="version"><span>个人标志性成果</span><b>v1.5.0</b></div>
       </div>
     </aside>
 
@@ -70,6 +74,11 @@
         <div class="topbar-title">
           <h1 id="pageTitle">智能归档</h1>
           <p id="pageSub">扫描文件夹，AI 帮你把文件归置得井井有条</p>
+        </div>
+        <div class="find-tools">
+          <span id="findStats"></span>
+          <button class="btn ghost sm" id="findManage"><svg><use href="#i-folder"/></svg>管理索引</button>
+          <button class="btn outline sm" data-find-add><svg><use href="#i-plus"/></svg>添加目录</button>
         </div>
         <div class="topbar-mark">
           <span class="topbar-seal" aria-hidden="true">本<br />机</span>
@@ -236,7 +245,78 @@
         </div>
       </section>
 
-      <!-- ============ 页面 2：历史与统计 ============ -->
+      <section class="page" id="page-finder" aria-label="智能寻档">
+        <div id="findIntro" hidden>
+          <div class="find-cover">
+            <div class="find-cover-copy">
+              <div class="find-label">个人档案室　 /　 本机检索</div>
+              <h2>记得内容，<br />却忘了文件名？</h2>
+              <p>选一个资料目录，按内容、时间或类型找文件。<br />打开一份实验报告，还能顺着线索找回源码和课件。</p>
+              <div class="find-actions">
+                <button class="btn primary lg" data-find-add><svg><use href="#i-folder-plus"/></svg>添加索引目录</button>
+                <button class="btn outline lg" id="findDemo">用示例试一试</button>
+              </div>
+            </div>
+            <svg class="find-art" viewBox="0 0 316 242" aria-hidden="true">
+              <defs>
+                <pattern id="grid-f" width="14" height="14" patternUnits="userSpaceOnUse"><path d="M0 14V0H14" fill="none" stroke="#dcd5c4" stroke-width=".9"/></pattern>
+              </defs>
+              <rect x="1" y="1" width="314" height="240" fill="url(#grid-f)"/>
+              <g stroke="#324d40" stroke-width="1.5" stroke-linejoin="round">
+                <path d="M51 67H166L182 50H242V198H51Z" fill="#4c675b"/>
+                <path d="M35 89V56H88L99 68H229V181H35Z" fill="#cfb67e"/>
+                <g transform="rotate(7 140 100)">
+                  <path fill="#fffdf5" d="M82 31H219V178H82Z"/>
+                  <path d="M100 51H155M100 64H198M100 77H198M100 90H184" stroke="#ad9d7f"/>
+                  <path d="M100 77H152" stroke="#bb4a31" stroke-width="4"/>
+                </g>
+                <path d="M35 95H114L126 107H232L245 198H48Z" fill="#e1cd9d"/>
+                <path d="M54 130H134V168H54Z" fill="#fcfbf3"/>
+                <path d="M67 143H99M67 155H119" stroke-width="2"/>
+                <path d="M237 158L273 203" stroke-width="18" stroke-linecap="round"/>
+                <circle cx="209" cy="122" r="54" fill="#b6442d"/>
+                <circle cx="209" cy="122" r="45" fill="#fffaf0"/>
+                <path d="M183 107H225M183 122H237M183 138H215" stroke-width="3" stroke="#9b8e75"/>
+                <path d="M183 122H221" stroke-width="6" stroke="#b6442d"/>
+              </g>
+            </svg>
+          </div>
+          <div class="find-notes">
+            <article><b>01　选择范围</b><p>可只收录名称和路径，或额外提取正文、估算图片底色。</p></article>
+            <article><b>02　用一句话查找</b><p>试试“上个月写的二叉树实验报告”，时间按文件修改日期计算。</p></article>
+            <article><b>03　核对线索</b><p>查看高亮片段和关联材料。移除索引时，原文件保留在原处。</p></article>
+          </div>
+        </div>
+        <div id="findDesk" hidden>
+          <form id="findForm" role="search">
+            <div class="find-input">
+              <svg><use href="#i-search"/></svg>
+              <input id="findQuery" maxlength="200" type="search" aria-label="查找文件" autocomplete="off"
+                     placeholder="试试“上个月写的二叉树实验报告”" />
+              <button type="submit" class="btn primary">本地搜索</button>
+            </div>
+            <button type="button" class="btn outline" id="findExpand" title="先确认发送内容和使用的模型">AI 扩展词</button>
+          </form>
+          <div class="find-filters">
+            <select id="findSource" aria-label="索引目录"></select>
+            <select id="findKind" aria-label="文件类型"></select>
+            <select id="findPeriod" aria-label="修改时间"></select>
+            <select id="findOrder" aria-label="排序方式"><option value="">相关度优先</option><option value="newest">最近修改优先</option></select>
+            <button id="findReset" class="find-link">重置</button>
+          </div>
+          <div id="findExamples" hidden><span>试一试</span>
+            <button>二叉树</button><button>上个月写的二叉树实验报告</button><button>上周的人工智能课件</button><button>蓝色背景的活动海报</button>
+          </div>
+          <div id="findSummary" aria-live="polite"></div>
+          <div id="findPane">
+            <div id="findList" aria-label="结果列表"></div>
+            <aside id="findDetail" aria-label="文件详情和关联文件"></aside>
+          </div>
+          <div id="findPager" hidden></div>
+        </div>
+      </section>
+
+      <!-- ============ 历史与统计 ============ -->
       <section class="page" id="page-history">
         <div class="stat-grid">
           <div class="stat-card">
@@ -431,6 +511,7 @@
     <div class="loading-box">
       <div class="spinner"></div>
       <div class="loading-text" id="loadingText">处理中…</div>
+      <button type="button" id="findCancel" class="btn ghost sm hidden">停止并保留原索引</button>
       <button id="stopAnalysis" type="button" class="btn ghost sm hidden">停止分析</button>
     </div>
   </div>
@@ -451,6 +532,7 @@
   </div>
 
   <script src="review.js"></script>
+  <script src="finder.js"></script>
   <script src="app.js"></script>
   <script>
     // 仅用于开发者浏览器预览（加 ?preview 参数时加载假数据，打包后不会触发）

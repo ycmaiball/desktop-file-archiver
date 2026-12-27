@@ -293,13 +293,15 @@ class Index:
 
     def sync_moves(self, result):
         """只沿用已授权且身份未变的条目。移出授权范围的记录直接撤销收录。"""
+        if not os.path.isfile(self.path):
+            return result
         moves = []
         for item in result.get("results", []):
             if item["status"] == "moved":
                 moves.append((item["original_path"], item["new_path"]))
             elif item["status"] == "rolled_back":
                 moves.append((item["new_path"], item["restored_path"]))
-        if not moves or not os.path.isfile(self.path):
+        if not moves:
             return result
         try:
             with self.connect() as con:

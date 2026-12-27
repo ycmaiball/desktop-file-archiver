@@ -47,6 +47,9 @@ try {
     if (!$closed -or $process.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern 'PROBE_OK' -Quiet)) {
         throw 'Application verification failed.'
     }
+    if (!(Select-String -LiteralPath $log -Pattern 'PROBE_FINDER body=ok fts=True' -Quiet)) {
+        throw 'Full-text search self-test failed.'
+    }
     Write-Output "PASS install and WebView2 self-test in $($timer.Elapsed.TotalSeconds) seconds"
 } finally {
     Invoke-ArchiverPackage '/x'
