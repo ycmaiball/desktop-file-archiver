@@ -16,10 +16,12 @@ import webview
 import ai_client
 import credentials
 import db
+from finder import Finder
+import finder_query
 import organizer
 import sample_gen
 import scanner
-from paths import APP_HOME, DB_PATH, DATA_DIR
+from paths import APP_HOME, DATA_DIR
 from review_session import Review, rule_check
 
 
@@ -116,6 +118,7 @@ class Api:
         self._settings = credentials.Settings()
         organizer.recover_pending()
         self._review = Review(self._settings)
+        self._finder = Finder()
 
     def _attach_window(self, window):
         self._window = window
@@ -305,7 +308,9 @@ class Api:
             skip_empty=str(settings.get("skip_empty", "0")) == "1",
             vision_enabled=str(settings.get("vision_enabled", "0")) == "1",
             read_content=False,
-            exclude=[DATA_DIR, DB_PATH, sys.executable, os.path.join(APP_HOME, "data")],
+            exclude=[DATA_DIR, sys.executable, os.path.join(APP_HOME, "data"),
+                     *(str(p) + suffix for p in (db.DB_PATH, self._finder.path)
+                       for suffix in ("", "-journal", "-wal", "-shm"))],
         )
         if not result.get("ok"):
             return result
@@ -337,7 +342,8 @@ class Api:
 
     @api_method
     def execute_archive(self, revision, items):
-        return self._review.execute(revision, items)
+        with self._finder.exclusive():
+            return self._finder.sync_moves(self._review.execute(revision, items))
 
     @api_method
     def list_batches(self):
@@ -352,11 +358,13 @@ class Api:
 
     @api_method
     def rollback(self, batch_id):
-        return organizer.rollback_batch(int(batch_id))
+        with self._finder.exclusive():
+            return self._finder.sync_moves(organizer.rollback_batch(int(batch_id)))
 
     @api_method
     def rollback_single_operation(self, op_id):
-        return organizer.rollback_single_operation(int(op_id))
+        with self._finder.exclusive():
+            return self._finder.sync_moves(organizer.rollback_single_operation(int(op_id)))
 
     @api_method
     def delete_batch(self, batch_id):
@@ -370,6 +378,53 @@ class Api:
             return {"ok": True, "results": db.search_operations(keyword, 300), "keyword": keyword}
         # 关键词为空：返回最近归档的文件明细（默认 8 条）
         return {"ok": True, "results": db.search_operations("", int(limit or 8)), "keyword": ""}
+
+    # 智能寻档与历史记录的关键词查找分开，WebView 只能使用选择凭据或索引 ID。
+    @api_method
+    def finder_status(self):
+        return self._finder.status()
+
+    @api_method
+    def choose_source(self, demo=False):
+        folder = self._pick_folder()
+        if not folder:
+            return {"ok": True, "cancelled": True}
+        if demo is True:
+            folder = sample_gen.generate_finder_folder(folder)
+        return self._finder.choose(folder)
+
+    @api_method
+    def index_folder(self, token, recursive=False, content=False):
+        return self._finder.add(token, recursive, content)
+
+    @api_method
+    def refresh_index(self, source):
+        return self._finder.refresh(source)
+
+    @api_method
+    def index_progress(self, stop=False):
+        return self._finder.progress(stop is True)
+
+    @api_method
+    def remove_index(self, source):
+        return self._finder.remove(source)
+
+    @api_method
+    def find_files(self, query, filters=None, expanded=None, page=1):
+        return self._finder.search(query, filters, expanded, page)
+
+    @api_method
+    def expand_search(self, query, endpoint, model):
+        return {"ok": True, "words": finder_query.expand(self._settings, query, endpoint, model)}
+
+    @api_method
+    def related_files(self, ident):
+        return self._finder.related(ident)
+
+    @api_method
+    def visit_result(self, ident, reveal=False):
+        path = self._finder.locate(ident, reveal is True)
+        return self.reveal_file(path) if reveal is True else self.open_file(path)
 
     @api_method
     def get_stats(self):

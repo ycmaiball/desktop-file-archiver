@@ -18,6 +18,8 @@ def main(root):
     import api
 
     def answer(settings, messages, **kwargs):
+        if "keywords" in messages[0]["content"]:
+            return json.dumps({"keywords": ["二叉树", "前序遍历"]})
         spec = json.loads(messages[-1]["content"].splitlines()[-1])
         files = spec["files"]
         if "连接失败" in spec["instruction"]:
@@ -53,12 +55,15 @@ def main(root):
     ai_client.chat_completion = answer
     app = api.Api()
     app._pick_folder = lambda *args: str(root)
+    app.open_file = app.reveal_file = lambda path: {"ok": Path(path).is_file()}
     app.save_settings({"api_base_url": "http://127.0.0.1:11434/v1", "model_name": "demo-local"})
     allowed = {"get_bootstrap", "get_stats", "list_rules", "list_folders", "generate_samples",
                "scan", "prepare_analysis", "analyze", "cancel_analysis", "analysis_progress",
                "local_analyze", "execute_archive", "preview_rules", "save_learned_rules",
                "add_rule", "list_batches", "batch_detail", "search", "rollback",
-               "rollback_single_operation"}
+               "rollback_single_operation", "finder_status", "choose_source", "index_folder",
+               "refresh_index", "index_progress", "remove_index", "find_files",
+               "expand_search", "related_files", "visit_result"}
     alias = r"D:\演示材料"
 
     def translate(obj, src, dst):

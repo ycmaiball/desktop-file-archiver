@@ -89,14 +89,15 @@ def _probe(window):
         ok = window.evaluate_js(
             "!!document.querySelector('#page-history.active') && "
             "typeof window.pywebview.api.prepare_analysis === 'function' && "
-            "typeof runAnalyze === 'function'"
+            "typeof window.pywebview.api.find_files === 'function' && "
+            "typeof loadFinder === 'function' && typeof runAnalyze === 'function'"
         )
         if not ok:
             raise RuntimeError("未能打开记录页或加载分析组件")
         # 仅在发布测试指定了独立空库时，验证包内的文档依赖及真实 JS 参数传递。
         if os.environ.get("ARCHIVER_PROBE_SAMPLES") == "1" and os.environ.get("ARCHIVER_DB"):
             _probe_samples(window)
-        logging.info("PROBE_OK bootstrap history review")
+        logging.info("PROBE_OK bootstrap history review finder")
     except Exception:
         logging.exception("PROBE_FAILED")
     finally:
@@ -108,6 +109,7 @@ def _probe_samples(window):
     import tempfile
     import time
     import scanner
+    from finder import Finder
     from sample_gen import generate_sample_folder
     with tempfile.TemporaryDirectory() as root:
         batch = generate_sample_folder(root)
@@ -119,16 +121,26 @@ def _probe_samples(window):
         logging.info("PROBE_SAMPLES docs=%d images=%d", len(docs), len(images))
         if len(docs) != 8 or len(images) != 2:
             raise RuntimeError("打包后文档或图像依赖不可用")
-        window.evaluate_js(
-            "window.__sampleTest=false;"
-            "(async()=>{const r=await window.pywebview.api.scan(" + json.dumps(root) + ", false);"
-            "window.__sampleTest=!!(r.ok && r.items.length===10 && r.revision);})();"
-        )
-        for _ in range(60):
-            if window.evaluate_js("window.__sampleTest"):
-                return
-            time.sleep(0.1)
-        raise RuntimeError("打包后扫描预览未就绪")
+        index = Finder()
+        source = index.add(index.choose(root)["token"], False, True)["source"]
+        try:
+            window.evaluate_js(
+                "window.__sampleTest=false;"
+                "(async()=>{const api=window.pywebview.api;"
+                "const r=await api.scan(" + json.dumps(root) + ", false);"
+                "document.querySelector('.nav-item[data-page=finder]').click();"
+                "const f=await api.find_files('平衡二叉树', {source:" + str(source) + "}, [], 1);"
+                "window.__sampleTest=!!(r.ok && r.items.length===10 && r.revision && "
+                "document.querySelector('#page-finder.active') && f.ok && f.total>0);})();"
+            )
+            for _ in range(100):
+                if window.evaluate_js("window.__sampleTest"):
+                    logging.info("PROBE_FINDER body=ok fts=%s", index.fts)
+                    return
+                time.sleep(0.1)
+            raise RuntimeError("打包后扫描预览或正文寻档未就绪")
+        finally:
+            index.remove(source)
 
 
 def main():

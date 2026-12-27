@@ -139,8 +139,40 @@
     target_folder:f.vision?'图片资料':'文档资料', reason:'按扩展名归类',
   }))).map(it=>({...it, local_folder:it.target_folder}));
   document.querySelector('.version span').textContent = '预览 · 全部为模拟数据';
+  const demoRoot = 'D:\\演示\\寻档练习 · 校园资料';
+  let demoSource = null;
+  const demoFiles = [
+    ['实验三 · 递归与迭代.docx','数据结构实验报告 · 二叉树遍历'],
+    ['preorder.py','用栈实现二叉树的前序遍历'],
+    ['二叉树遍历笔记.md','根、左、右'],
+    ['附件_03.txt','请提交二叉树遍历源码和报告'],
+    ['课堂分享 · 第四讲.pptx','人工智能 · 用二叉树表示简单判断'],
+    ['摄影社活动海报.png','蓝色背景'],
+    ['复习提纲.txt','定积分、换元积分和分部积分法'],
+  ].map(([name,excerpt],i)=>({id:i+1, name, path:demoRoot+'\\'+name, excerpt,
+    modified:'2026-12-01 10:25', ext:name.slice(name.lastIndexOf('.')), hits:[],
+    reasons:['模拟线索'], size:'演示', openable:false}));
   window.pywebview = {
     api: {
+      finder_status: () => p({ok:true, sources:demoSource?[demoSource]:[], fts:true}),
+      choose_source: () => p({ok:true, root:demoRoot, token:'preview'}),
+      index_folder: (_,recursive,content) => {
+        demoSource = {id:1,root:demoRoot,recursive,content,count:7,enriched:content?7:0,updated:'模拟时间'};
+        return p({ok:true,added:7,changed:0,unchanged:0,removed:0,skipped:0});
+      },
+      refresh_index: () => p({ok:true,added:0,changed:0,unchanged:7,removed:0,skipped:0}),
+      index_progress: () => p({ok:true,busy:false}),
+      remove_index: () => {demoSource=null;return p({ok:true});},
+      find_files: (q,_,extra) => {
+        const key = q.includes('上个月')?'实验报告':q.includes('上周')?'人工智能':q.includes('蓝色')?'蓝色':q;
+        const words = [key, ...extra].filter(Boolean);
+        const rows = demoFiles.map(f => ({...f,hits:words,excerpt:demoSource?.content?f.excerpt:''}))
+          .filter(f => !words.length || words.some(w => (f.name+f.excerpt).includes(w)));
+        return p({ok:true,items:rows,total:rows.length,terms:[key],extra,page:1,pages:1});
+      },
+      related_files: id => p({ok:true,items:demoFiles.filter(f=>f.id!==id && f.id<6 && id<6 && demoSource?.content)}),
+      visit_result: () => p({ok:false,error:'浏览器预览使用虚构路径'}),
+      expand_search: () => p({ok:true, words:['二叉树']}),
       get_bootstrap: () => p({
         ok: true,
         settings: { ...mockSettings },

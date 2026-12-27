@@ -112,6 +112,7 @@ function closeModal() {
 /* ---------------- 页面切换 ---------------- */
 const PAGE_META = {
   archive: ['智能归档', '先勾选文件，确认分析范围后应用指令'],
+  finder: ['智能寻档', '从本机索引查找文件，查看命中内容和关联材料'],
   history: ['历史与统计', '查看归档批次、分类分布与已归档文件'],
   settings: ['规则与设置', '配置自定义规则与 AI 接口'],
 };
@@ -121,6 +122,8 @@ function showPage(name) {
   const m = PAGE_META[name] || PAGE_META.archive;
   $('#pageTitle').textContent = m[0];
   $('#pageSub').textContent = m[1];
+  $('.content').scrollTop = 0;
+  if (name === 'finder') loadFinder();
   if (name === 'history') loadHistory();
   if (name === 'settings') renderSettings();
 }
@@ -193,6 +196,7 @@ async function init() {
 /* ---------------- 事件绑定 ---------------- */
 function bindEvents() {
   bindReviewEvents();
+  bindFinderEvents();
   $$('.nav-item').forEach((btn) => btn.addEventListener('click', () => showPage(btn.dataset.page)));
 
   // 归档页
@@ -531,6 +535,7 @@ function showResultModal(res) {
   state.learnSuggestions = Array.isArray(res.rule_suggestions) ? res.rule_suggestions : [];
   let html = reportHtml(res.report);
   if (!html) html = '<p>成功移动 ' + res.moved + ' 份，失败 ' + res.failed + ' 份。</p>';
+  if (res.index_warning) html += '<p class="err-text">' + esc(res.index_warning) + '</p>';
   if (res.warning) html += '<p class="err-text">' + esc(res.warning) + '</p>';
   if (failed.length) {
     html += `<p class="err-text">以下文件未能移动：</p><ul style="padding-left:18px;margin:6px 0;">`;
@@ -837,6 +842,7 @@ async function doRollback(id) {
   let errorText = '';
   try {
     const res = await call('rollback', id);
+    if (res.index_warning) toast(res.index_warning, 'warn');
     if (res && res.ok) {
       result = res;
       const hasFailed = Number(res.failed || 0) > 0;
@@ -926,6 +932,7 @@ async function doRollbackSingle(opId, batchId, btn) {
   let type = 'success';
   try {
     const res = await call('rollback_single_operation', opId);
+    if (res.index_warning) toast(res.index_warning, 'warn');
     if (res && res.ok) {
       const item = (res.results || [])[0] || {};
       const name = baseName(item.original_path || '');

@@ -1,0 +1,129 @@
+/* 智能寻档沿用主界面的档案纸、朱砂与松墨色。 */
+.find-cover, #findPane, .find-notes {
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
+  box-shadow:var(--shadow-sm); overflow:hidden;
+}
+.find-cover {
+  display:grid; grid-template-columns:1.25fr 1fr; align-items:center; gap:12px;
+  padding:clamp(25px,4vw,60px) 4.5%; border-top:3px solid var(--pine);
+}
+.find-label { font-size:12px; color:var(--cinnabar-deep); letter-spacing:.12em; font-weight:700; }
+.find-cover h2 { margin:18px 0; font:700 clamp(32px,3.1vw,48px)/1.3 var(--font-display); letter-spacing:.03em; }
+.find-cover p { color:var(--ink-2); line-height:1.9; font-size:13.5px; }
+.find-art { width:100%; height:auto; max-width:380px; justify-self:center; }
+.find-actions, .find-tools, .find-filters, #findForm, .find-input, #findSummary,
+#findExamples, #findPager, .find-detail-head, .find-sources article {
+  display:flex; align-items:center; gap:10px;
+}
+.find-cover .find-actions { margin-top:28px; flex-wrap:wrap; }
+.find-notes { display:grid; grid-template-columns:repeat(3,1fr); margin-top:20px; padding:25px 0; }
+.find-notes article { padding:0 23px; }
+.find-notes article+article { border-left:1px solid var(--line); }
+.find-notes b { font:700 16px var(--font-display); color:var(--pine); }
+.find-notes p { font-size:12.5px; color:var(--muted); margin-top:10px; line-height:1.9; }
+.find-tools { display:none; align-self:center; gap:8px; }
+.content:has(#page-finder.active #findDesk:not([hidden])) .topbar-mark { display:none; }
+.content:has(#page-finder.active #findDesk:not([hidden])) .find-tools { display:flex; }
+.content:has(#page-finder.active #findDesk:not([hidden])) .topbar { align-items:center; padding-top:18px; margin-bottom:16px; }
+.content:has(#page-finder.active #findDesk:not([hidden])) { padding-bottom:14px; }
+#findStats { color:var(--muted); margin-right:10px; font-size:12.5px; }
+#findStats b { font:700 22px var(--font-num); color:var(--ink); }
+#findForm { margin-bottom:12px; align-items:stretch; }
+.find-input { background:var(--panel); border:1px solid var(--pine); border-radius:4px; padding:5px 5px 5px 15px; flex:1; min-width:0; }
+.find-input:focus-within { box-shadow:0 0 0 3px rgba(47,76,66,.12); }
+.find-input svg { color:var(--pine); width:21px; height:21px; }
+#findQuery { font:15px var(--font); flex:1; min-width:0; padding:5px 0; color:var(--ink); background:none; border:none; outline:none; }
+#findQuery::placeholder { color:var(--muted); }
+#findExpand { color:var(--pine); border-color:var(--pine); }
+#findExpand:hover:not(:disabled) { background:var(--pine); color:var(--panel); }
+.find-filters select {
+  height:32px; padding:0 9px; border:1px solid var(--line); border-radius:3px; color:var(--ink-2);
+  background:var(--paper-2); font:12.5px var(--font); cursor:pointer;
+}
+#findSource { max-width:30%; min-width:124px; }
+#findKind,#findPeriod { min-width:110px; }
+#findOrder { margin-left:auto; }
+.find-link, #findExamples button {
+  background:none; border:0; color:var(--pine); text-decoration:underline; text-underline-offset:4px;
+  text-decoration-color:var(--faint); cursor:pointer; font:12.5px var(--font);
+}
+.find-link:hover,#findExamples button:hover { color:var(--cinnabar); }
+#findExamples { margin:12px 0 0; color:var(--muted); font-size:12px; gap:16px; flex-wrap:wrap; }
+#findSummary { margin:18px 0 10px; font-size:12.5px; flex-wrap:wrap; color:var(--pine); gap:7px; }
+#findSummary strong { color:var(--ink); font-size:14px; margin-right:6px; }
+#findSummary span { padding:1px 8px; border:1px solid #c9d5c7; background:var(--pine-soft); border-radius:3px; overflow-wrap:anywhere; }
+#findPane { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(300px,1fr); align-items:stretch; }
+#findList, #findDetail { overflow-y:auto; max-height:max(350px,calc(100vh - 304px)); scrollbar-width:thin; scrollbar-color:#c9c0ad transparent; }
+#findPane:has(+ #findPager:not([hidden])) :is(#findList,#findDetail) { max-height:max(320px,calc(100vh - 350px)); }
+#findList { min-height:260px; }
+#findPane.no-hits { display:block; }
+#findPane.no-hits #findDetail { display:none; }
+.find-none { color:var(--muted); text-align:center; font-size:13px; padding:70px 24px 35px; line-height:2; }
+.find-none b { display:block; font:700 21px var(--font-display); margin-bottom:10px; color:var(--ink); }
+.find-row,.find-other {
+  display:flex; gap:13px; width:100%; font-family:var(--font); text-align:left; color:var(--ink); cursor:pointer;
+  padding:12px 15px; border:0; border-bottom:1px solid var(--line-2); background:transparent; align-items:flex-start;
+}
+.find-row:hover,.find-other:hover { background:var(--paper-2); }
+.find-row[aria-pressed="true"] { box-shadow:inset 3px 0 var(--cinnabar); background:#f6ebdf; }
+.find-row:focus-visible,.find-other:focus-visible { outline-offset:-2px; }
+.find-ext {
+  width:39px; height:45px; margin-top:2px; display:grid; place-content:center; flex:none;
+  font:700 11px/1 var(--font-mono); color:var(--pine); background:var(--pine-soft);
+  clip-path:polygon(0 0,73% 0,100% 23%,100% 100%,0 100%); border-radius:3px; position:relative;
+}
+.find-ext::before { content:''; position:absolute; right:0; top:0; width:27%; height:23%; background:currentColor; opacity:.32; }
+.find-ext.pdf { color:#9a4228; background:#f6dfd5; }
+.find-ext.word { color:#384e76; background:#dfe7f4; }
+.find-ext.code { color:#755524; background:#f4e5c7; }
+.find-ext.note { color:#275f53; background:#dae8dd; }
+.find-row-text,.find-other span:nth-child(2) { flex:1; min-width:0; }
+.find-row b,.find-row small,.find-row-text>span,.find-other b,.find-other small {
+  display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.find-row b { font-size:14px; line-height:1.5; }
+#page-finder small { color:var(--muted); font-size:11.5px; line-height:1.7; }
+.find-row small { margin:3px 0; }
+.find-row-text>span { color:var(--ink-2); font-size:12.5px; line-height:1.6; }
+#page-finder mark { color:var(--cinnabar-deep); background:#f5dbb1; border-radius:1px; }
+#findDetail { border-left:1px solid var(--line); padding:15px 18px; background:#fbf8ef; overflow-wrap:anywhere; }
+.find-detail-head { justify-content:space-between; font-size:12px; color:var(--pine); font-weight:600; }
+#findDetail h3 { margin:5px 0 4px; font:700 19px/1.45 var(--font-display); }
+.find-fullpath { font-size:12px; line-height:1.65; color:var(--muted); user-select:text; }
+#findDetail .find-actions { margin:10px 0; flex-wrap:wrap; }
+.find-excerpt { user-select:text; background:#f0ecdf; border-left:2px solid #b8ac90; padding:8px 12px; color:var(--ink-2); font-size:12.5px; line-height:1.8; }
+.find-rel { margin:10px 0 2px; border-top:1px dashed #cec5b0; padding-top:10px; font-weight:700; }
+#findRelCount { font:700 16px var(--font-num); color:var(--cinnabar); margin-left:3px; }
+#findRelated { color:var(--muted); font-size:12px; }
+.find-other { padding:4px 0; align-items:center; gap:10px; }
+.find-other b { font-size:12.5px; }
+.find-other .find-ext { width:32px; height:36px; font-size:10px; }
+.find-other i { font:20px var(--font-num); color:var(--pine); }
+#findPager { margin-top:12px; justify-content:center; font-size:12px; }
+.find-path { background:var(--paper); padding:9px 13px; margin:14px 0; user-select:text; font-weight:600; }
+.find-consent label { display:flex; align-items:center; gap:9px; padding:6px 0; cursor:pointer; }
+.find-consent input { accent-color:var(--pine); width:16px; height:16px; }
+.find-consent .muted { margin-top:10px; }
+.find-notice { color:#7c4723; background:var(--amber-soft); border-left:3px solid var(--amber); padding:10px 12px; font-size:12.5px; }
+.find-sources article { padding:14px 0; border-bottom:1px solid var(--line-2); }
+.find-sources article div { flex:1; min-width:0; }
+.find-sources article p,.find-sources article small { color:var(--muted); font-size:12px; }
+@media(max-width:1150px) {
+  #findDetail { padding:14px; }
+  .find-cover { padding:30px 24px; }
+  .find-notes article { padding:0 15px; }
+  .find-filters { gap:7px; }
+  #findKind,#findPeriod { min-width:94px; }
+  .find-cover .btn.lg { padding:12px; }
+}
+@media(max-width:1200px) {
+  .content:has(#page-finder.active #findDesk:not([hidden])) #pageSub { display:none; }
+  .content:has(#page-finder.active #findDesk:not([hidden])) .topbar { gap:6px; }
+}
+@media(max-height:740px) {
+  .content:has(#page-finder.active) .topbar, .content:has(#page-finder.active #findDesk:not([hidden])) .topbar { padding:10px 0; margin-bottom:10px; }
+  #findSummary { margin:10px 0 7px; }
+  #findList,#findDetail { max-height:max(315px,calc(100vh - 270px)); }
+  .find-row { padding:10px; }
+  .find-cover { padding-block:24px; }
+}

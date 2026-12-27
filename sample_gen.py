@@ -388,3 +388,48 @@ def generate_sample_folder(folder: str) -> dict:
     build("报销发票_2024年3月.png", lambda p: _write_invoice_image(p))
 
     return {"ok": True, "folder": folder, "created": created, "errors": errors}
+
+
+def generate_finder_folder(parent):
+    """七件虚构的课程与社团资料，特意保留几个没有主题信息的文件名。"""
+    from datetime import datetime, timedelta
+    from PIL import Image, ImageDraw
+
+    folder = _unique_path(os.path.join(os.path.abspath(parent), "寻档练习 · 校园资料"))
+    os.mkdir(folder)
+    course = os.path.join(folder, "数据结构")
+    os.mkdir(course)
+    report = os.path.join(course, "实验三 · 递归与迭代.docx")
+    if not _write_docx(report, "数据结构实验报告 · 二叉树遍历", [
+            "任务是分别用递归和栈实现二叉树的前序遍历，比较输出顺序。",
+            "测试时发现，只有先把右子树压栈，才能优先访问左子树。"],
+            [("输入", "根节点 A，左孩子 B，右孩子 C"), ("期望输出", "A B C")]):
+        raise ValueError("无法生成示例报告")
+    now = datetime.now()
+    last_month = now.replace(day=1) - timedelta(days=1)
+    os.utime(report, (last_month.timestamp(), last_month.timestamp()))
+    slides = os.path.join(folder, "课堂分享 · 第四讲.pptx")
+    if not _write_pptx(slides, "人工智能入门", [("搜索与决策树", ["用二叉树表示一个简单的判断过程。"])]):
+        raise ValueError("无法生成示例课件")
+    last_week = now - timedelta(days=7)
+    os.utime(slides, (last_week.timestamp(), last_week.timestamp()))
+    materials = [
+        (course, "preorder.py", '"""二叉树的前序遍历，节点格式为 (值, 左子树, 右子树)。"""\n\n'
+         'def preorder(tree):\n    if tree:\n        yield tree[0]\n'
+         '        yield from preorder(tree[1])\n        yield from preorder(tree[2])\n'),
+        (course, "附件_03.txt", "实验三提交要求　请提交二叉树遍历源码、运行截图与实验报告。注明时间复杂度。"),
+        (course, "二叉树遍历笔记.md", "# 二叉树遍历笔记\n先序访问根、左、右。思考如何借助栈把递归改成循环。"),
+        (folder, "复习提纲.txt", "高等数学　复习定积分、换元积分和分部积分法。"),
+    ]
+    for path, name, text in materials:
+        if not _write_text(os.path.join(path, name), text):
+            raise ValueError("无法生成示例文本")
+    poster = Image.new("RGB", (600, 820), "#194498")
+    draw = ImageDraw.Draw(poster)
+    draw.ellipse([310, 330, 680, 700], fill="#eaac58")
+    draw.arc([60, 380, 680, 980], 180, 340, fill="white", width=5)
+    draw.text((45, 60), "校园摄影社", font=_load_font(50), fill="white")
+    draw.text((45, 155), "黄昏外拍计划", font=_load_font(32), fill="white")
+    draw.text((45, 750), "17:00  /  图书馆南门集合", font=_load_font(23), fill="white")
+    poster.save(os.path.join(folder, "摄影社活动海报.png"))
+    return folder

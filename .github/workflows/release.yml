@@ -22,7 +22,7 @@ jobs:
         shell: pwsh
         run: |
           $env:ARCHIVER_DB = Join-Path $env:RUNNER_TEMP 'ci-test.db'
-          python -m unittest test_file_safety test_review
+          python -m unittest test_file_safety test_review test_finder
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python smoke_test.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
