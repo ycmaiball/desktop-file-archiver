@@ -71,7 +71,7 @@ def _read_pdf(path: str, max_chars: int) -> str:
         except Exception:
             return ""
     chunks = []
-    for page in reader.pages[:2]:  # 只读前 2 页
+    for page in reader.pages[:2 if max_chars <= 500 else 40]:
         try:
             chunks.append(page.extract_text() or "")
         except Exception:
@@ -86,11 +86,22 @@ def _read_docx(path: str, max_chars: int) -> str:
 
     doc = docx.Document(path)
     chunks = []
-    for para in doc.paragraphs:  # 读取段落文本
-        if para.text and para.text.strip():
-            chunks.append(para.text.strip())
-        if sum(len(c) for c in chunks) >= max_chars:
+    length = 0
+    for para in doc.paragraphs:
+        line = para.text.strip()
+        if line:
+            chunks.append(line)
+            length += len(line)
+        if length >= max_chars:
             break
+    if max_chars > 500 and length < max_chars:
+        for table in doc.tables:
+            for row in table.rows:
+                line = " ".join(cell.text.strip() for cell in row.cells)
+                chunks.append(line)
+                length += len(line)
+                if length >= max_chars:
+                    return "\n".join(chunks)
     return "\n".join(chunks)
 
 
@@ -211,7 +222,8 @@ def make_thumbnail_data_url(path: str, max_side: int = 108) -> str:
 
 
 def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
-                skip_empty: bool = False, vision_enabled: bool = False, exclude=(), read_content=True) -> dict:
+                skip_empty: bool = False, vision_enabled: bool = False, exclude=(), read_content=True,
+                cancelled=None) -> dict:
     """扫描目录，返回文件元数据与摘要列表。
 
     返回：
@@ -250,6 +262,8 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
                 root_error.append(str(e))
             return
         for entry in entries:
+            if cancelled and cancelled():
+                return
             try:
                 if (is_link(entry.stat(follow_symlinks=False))
                         or (excluded and os.path.normcase(os.path.realpath(entry.path)) in excluded)):
@@ -303,6 +317,8 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
                 continue
 
     handle_dir(folder, True)
+    if cancelled and cancelled():
+        return {"ok": False, "cancelled": True, "error": "已停止扫描"}
     if root_error:
         return {"ok": False, "error": f"无法读取目录：{root_error[0]}",
                 "folder": folder, "files": [], "skipped": skipped}
