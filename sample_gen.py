@@ -8,6 +8,35 @@
 import os
 
 
+# 同类后缀和无语义文件名使两种方法可以在完全相同的输入上对照。
+COMPARISON_TEXTS = (
+    "第 4 次课随记\n\n老师在黑板上画了一棵二叉树。用前序遍历时，先访问根结点，再访问左子树和右子树。中序遍历则先走左子树。\n课后练习要求画出三层的例子，并手写两种遍历顺序，检查自己有没有漏掉叶子结点。",
+    "习题课订正\n\n我在算变上限积分的导数时漏乘了上限函数的导数。设 F(x) 为 t 的平方从 0 到 x² 的定积分，求导时先把 x² 代入被积函数，再乘 2x，结果为 2x⁵。\n复习时可以直接把积分算出来，再求一次导核对。",
+    "周五活动分工\n\n摄影社周五傍晚到操场拍校园夜景。器材组清点三脚架，宣传组准备招新展板，领队结束后回收反光背心。\n如遇降雨，本次外拍改为室内作品交流。",
+    "机房实验记录\n\n原来查找哈希表里的值时，遇到第一个不相等的键就直接退出。两个键可能映射到同一个桶，所以查找时还要沿着链表继续比较。\n本次实验补充了冲突、删除和查找失败三组用例。",
+    "例题旁注\n\n讨论函数极限时，先看直接代入是否出现 0/0 型。对于 x 趋近于 0 时的 sin(x)/x，可用单位圆和夹逼定理推导极限为 1，注意角度采用弧度制。\n下节课要对比左右极限与连续性的条件。",
+    "周四再确认一下。\n先用第二份，另一份留着。",
+)
+
+
+def generate_comparison_folder(parent: str) -> dict:
+    """创建独立练习目录，仅写入六份虚构资料，已有目录保持原样。"""
+    created = []
+    try:
+        start = os.path.join(os.path.abspath(parent), "归档练习 · 同后缀对照")
+        folder = _unique_path(start)
+        os.mkdir(folder)
+        for index, text in enumerate(COMPARISON_TEXTS, 1):
+            name = f"附件_{index:02d}.txt"
+            with open(os.path.join(folder, name), "x", encoding="utf-8") as file:
+                file.write(text)
+            created.append(name)
+        return {"ok": True, "folder": folder, "created": created,
+                "instruction": "先读取摘要，仅整理课程资料，按课程分目录。社团通知跳过，信息不足的留待核对。"}
+    except OSError as exc:
+        return {"ok": False, "error": f"无法完成练习文件生成：{exc}", "created": created}
+
+
 def _unique_path(path: str) -> str:
     """目标已存在时追加序号，避免覆盖用户目录中已有的同名文件。"""
     if not os.path.exists(path):

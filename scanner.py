@@ -10,6 +10,7 @@ import os
 import io
 import base64
 import hashlib
+import stat
 import datetime
 
 # 可直接读取的纯文本后缀
@@ -28,6 +29,19 @@ VISION_QUALITY = 75     # 转 JPEG 的质量
 def file_id_for(path: str) -> str:
     """基于完整路径生成稳定且唯一的文件标识。"""
     return "f" + hashlib.md5(os.path.abspath(path).encode("utf-8")).hexdigest()[:10]
+
+
+def identity(path: str) -> str:
+    """按文件系统标识和最后写入信息核对原件，字符串避免 JS 大整数丢精度。"""
+    st = os.stat(path, follow_symlinks=False)
+    if not stat.S_ISREG(st.st_mode) or is_link(st):
+        raise OSError("文件已变成快捷方式、链接或目录")
+    return f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}"
+
+
+def is_link(st) -> bool:
+    return (stat.S_ISLNK(st.st_mode)
+            or bool(getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT))
 
 
 def _read_text_plain(path: str, max_chars: int) -> str:
@@ -197,7 +211,7 @@ def make_thumbnail_data_url(path: str, max_side: int = 108) -> str:
 
 
 def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
-                skip_empty: bool = False, vision_enabled: bool = False) -> dict:
+                skip_empty: bool = False, vision_enabled: bool = False, exclude=(), read_content=True) -> dict:
     """扫描目录，返回文件元数据与摘要列表。
 
     返回：
@@ -222,6 +236,7 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
     if not os.path.isdir(folder):
         return {"ok": False, "error": "目录不存在或不是文件夹", "folder": folder, "files": [], "skipped": {}}
 
+    excluded = {os.path.normcase(os.path.realpath(p)) for p in exclude if p}
     files = []
     skipped = {"hidden": 0, "ignored": 0, "too_large": 0, "dirs": 0, "empty": 0, "unreadable": 0}
     root_error = []
@@ -236,6 +251,13 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
             return
         for entry in entries:
             try:
+                if (is_link(entry.stat(follow_symlinks=False))
+                        or (excluded and os.path.normcase(os.path.realpath(entry.path)) in excluded)):
+                    skipped["ignored"] += 1
+                    continue
+                if _is_hidden(entry.path, entry.name):
+                    skipped["hidden"] += 1
+                    continue
                 if entry.is_dir(follow_symlinks=False):
                     skipped["dirs"] += 1
                     if recursive:
@@ -244,9 +266,6 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
                 if not entry.is_file(follow_symlinks=False):
                     continue
                 name = entry.name
-                if _is_hidden(entry.path, name):
-                    skipped["hidden"] += 1
-                    continue
                 ext = os.path.splitext(name)[1].lower()
                 if ext in ignore_set:
                     skipped["ignored"] += 1
@@ -266,7 +285,9 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
                     "size": st.st_size,
                     "size_text": _human_size(st.st_size),
                     "mtime": datetime.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
-                    "summary": extract_text(entry.path, 500),
+                    "summary": extract_text(entry.path, 500) if read_content else "",
+                    "identity": identity(entry.path),
+                    "mtime_ts": st.st_mtime,
                     "vision": False,
                     "thumb": "",
                 }
@@ -274,9 +295,10 @@ def scan_folder(folder: str, ignore_exts=None, recursive: bool = False,
                 # （完整 Base64 在分析阶段按需生成，避免一次性把大图塞进前端）
                 if vision_enabled and is_image_ext(ext):
                     record["vision"] = True
-                    record["thumb"] = make_thumbnail_data_url(entry.path)
+                    if read_content:
+                        record["thumb"] = make_thumbnail_data_url(entry.path)
                 files.append(record)
-            except (PermissionError, OSError):
+            except (OSError, OverflowError, ValueError):
                 skipped["unreadable"] += 1
                 continue
 

@@ -1,18 +1,24 @@
 @echo off
+setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
-echo ============================================
-echo   桌面文件智能归档管家 - 一键打包
-echo ============================================
-echo [1/3] 安装依赖...
-py -m pip install -r requirements.txt
-py -m pip install pyinstaller
-echo [2/3] 开始打包（首次较慢，请耐心等待）...
-py build_exe.py
-if errorlevel 1 (
-    echo 打包失败，请查看上方日志。
-    pause
-    exit /b 1
+if not exist ".venv\Scripts\python.exe" (
+    py -3.12 -m venv .venv
+    if errorlevel 1 goto failed
 )
-echo [3/3] 完成！可执行文件位于 dist\桌面文件智能归档管家.exe
+".venv\Scripts\python.exe" -m pip install -r requirements.txt
+if errorlevel 1 goto failed
+".venv\Scripts\python.exe" build_exe.py
+if errorlevel 1 goto failed
+if not defined WIX goto portable
+".venv\Scripts\python.exe" installer\build_msi.py
+if errorlevel 1 goto failed
+echo MSI: dist\desktop-file-archiver.msi
+:portable
+echo EXE: dist\desktop-file-archiver.exe
 pause
+exit /b 0
+:failed
+echo Build failed. Check Python 3.12 x64 and the log above.
+pause
+exit /b 1

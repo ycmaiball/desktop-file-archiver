@@ -49,7 +49,7 @@
   ];
   const batches = [
     { id: 5, created_at: '2026-12-01 10:22:31', folder_path: 'D:\\演示\\杂乱文件夹', folder_alias: '演示资料', total_files: 8, moved_count: 6, status: 'applied' },
-    { id: 4, created_at: '2026-11-29 16:05:12', folder_path: 'C:\\Users\\ycm\\Downloads', folder_alias: '下载目录', total_files: 12, moved_count: 3, status: 'partially_rolled_back' },
+    { id: 4, created_at: '2026-11-29 16:05:12', folder_path: 'C:\\Users\\Demo\\Downloads', folder_alias: '下载目录', total_files: 12, moved_count: 3, status: 'partially_rolled_back' },
     { id: 3, created_at: '2026-11-28 09:40:07', folder_path: 'D:\\课程资料', folder_alias: '课程资料', total_files: 6, moved_count: 0, status: 'rolled_back' },
   ];
   const makeOps = (batchId, statuses) => statuses.map((status, i) => ({
@@ -73,7 +73,8 @@
     if (!batch) return;
     const moved = ops.filter((o) => o.op_status === 'moved').length;
     const failed = ops.filter((o) => o.op_status === 'rollback_failed').length;
-    batch.moved_count = moved;
+    batch.moved_count = moved + failed;
+    batch.retry_count = failed;
     if (moved === 0 && failed === 0) batch.status = 'rolled_back';
     else if (ops.some((o) => o.op_status === 'rolled_back') || failed) batch.status = 'partially_rolled_back';
     else batch.status = 'applied';
@@ -83,11 +84,11 @@
   ];
   const folderStore = [
     { id: 3, path: 'D:\\演示\\杂乱文件夹', alias: '演示资料', last_scanned_at: '2026-12-01 10:22' },
-    { id: 2, path: 'C:\\Users\\ycm\\Downloads', alias: '下载目录', last_scanned_at: '2026-11-29 16:05' },
+    { id: 2, path: 'C:\\Users\\Demo\\Downloads', alias: '下载目录', last_scanned_at: '2026-11-29 16:05' },
     { id: 1, path: 'D:\\课程资料', alias: '课程资料', last_scanned_at: '2026-11-28 09:40' },
   ];
   const mockSettings = {
-    api_base_url: 'https://api.openai.com/v1', api_key: 'sk-preview-demo', model_name: 'gpt-4o-mini',
+    api_base_url: 'http://127.0.0.1:11434/v1', has_api_key: false, model_name: 'demo-local',
     ignore_exts: '.tmp,.lnk,.ini', recursive: '0', skip_empty: '0', auto_rename: '1',
     vision_enabled: '1', vision_model: '',
   };
@@ -128,6 +129,16 @@
     if (en) return { pattern: en[0].toLowerCase(), match_type: 'keyword' };
     return ext ? { pattern: ext, match_type: 'ext' } : null;
   };
+  const comparison = ['数据结构','高等数学','社团活动','数据结构','高等数学','待人工确认'].map((subject,i) => ({
+    file_id:'c'+i, name:'附件_0'+(i+1)+'.txt', ext:'.txt', mtime:'2026-12-01 10:25',
+    path:'D:\\演示\\同后缀对照\\附件_0'+(i+1)+'.txt', size_text:'200 B', subject,
+  }));
+  let folderPath, current = [], grants, choices = [], revision = 0;
+  const local = () => applyMockRules(current.map(f => ({
+    file_id:f.file_id, new_filename:f.name, action:'move', source:'local',
+    target_folder:f.vision?'图片资料':'文档资料', reason:'按扩展名归类',
+  }))).map(it=>({...it, local_folder:it.target_folder}));
+  document.querySelector('.version span').textContent = '预览 · 全部为模拟数据';
   window.pywebview = {
     api: {
       get_bootstrap: () => p({
@@ -136,30 +147,41 @@
         rules: ruleStore.slice(),
         stats: STATS,
         folders: folderStore.slice(),
-        data_dir: 'C:\\Users\\ycm\\AppData\\Local\\DesktopFileArchiver\\data',
+        data_dir: 'C:\\Users\\Demo\\AppData\\Local\\DesktopFileArchiver\\data',
       }),
       choose_folder: () => p({ ok: true, path: 'D:\\演示\\杂乱文件夹' }),
-      scan: () => p({ ok: true, folder: 'D:\\演示\\杂乱文件夹', folder_id: 3, files: scanFiles, skipped: { hidden: 2, ignored: 1 } }),
-      local_analyze: () => p({ ok: true, items: applyMockRules(items.map((it) => ({ ...it, action: 'move' }))) }),
-      analyze: (folder, folderId, files, instruction) => {
-        const hasInstr = !!(instruction && String(instruction).trim());
-        const visionIds = { f1006: 1, f1007: 1 };
-        let list = items.map((it) => ({
-          ...it,
-          action: 'move',
-          vision: !!visionIds[it.file_id],
-          vision_ok: !!visionIds[it.file_id],
-        }));
-        let summary = '';
-        if (hasInstr) {
-          summary = '仅保留最近 7 天的课件类文件，其余按指令跳过';
-          list = list.map((it, i) => (i >= 6
-            ? { ...it, action: 'ignore', reason: '不在“最近 7 天课件”范围内，按指令跳过' }
-            : it));
-        }
-        list = applyMockRules(list);
-        return p({ ok: true, items: list, plan_summary: summary, vision_used: true, vision_failed: [] });
+      scan: (folder) => {
+        folderPath = folder;
+        current = folder.endsWith('同后缀对照') ? comparison : scanFiles;
+        choices = local();
+        return p({ok:true, folder, folder_id:3, files:current, items:choices, revision:++revision});
       },
+      local_analyze: () => {
+        choices = local();
+        return p({ok:true,items:choices,revision:++revision});
+      },
+      prepare_analysis: (rev,ids,text,mode,vision) => {
+        grants = current.filter(f=>ids.includes(f.file_id));
+        return p({ok:true,token:'preview',address:'浏览器预览 · 不联网',model:'固定示例',
+          names:grants.map(f=>f.name), count:grants.length, max_rounds:2, image_count:0});
+      },
+      analyze: () => {
+        const rows = grants.map(f => {
+          const previous = local().find(it=>it.file_id===f.file_id);
+          const sample = items.find(it=>it.file_id===f.file_id) ||
+            {target_folder:f.subject,new_filename:f.name,reason:'模拟课堂资料'};
+          const action = f.subject==='社团活动' ? 'ignore' : sample.target_folder==='待人工确认' ? 'review' : 'move';
+          return {...previous,...sample,action,source:'ai',model_folder:action==='move'?sample.target_folder:'',
+            model_filename:sample.new_filename,model_reason:sample.reason};
+        });
+        choices = choices.map(it=>rows.find(r=>it.file_id===r.file_id)||it);
+        return p({ok:true, items:rows, plan_summary:'浏览器示例，使用固定分类结果。', revision:++revision,
+          steps:['模拟读取所选资料','生成固定预览'],usage:{rounds:2}});
+      },
+      preview_rules: (rules) => p({ok:true,impacts:rules.map(r=>{
+        const files = current.filter(f=>ruleMatches(f,{...r,enabled:true}));
+        return {count:files.length, total:current.length, conflicts:[], examples:files.slice(0,2).map(f=>f.name)};
+      })}),
       get_stats: () => p({ ok: true, stats: STATS }),
       list_batches: () => p({ ok: true, batches: batches }),
       batch_detail: (id) => p({
@@ -182,9 +204,10 @@
           : base.slice(0, Number(limit) || 8);
         return p({ ok: true, results: rows, keyword: k });
       },
-      open_data_dir: () => p({ ok: true, path: 'C:\\Users\\ycm\\AppData\\Local\\DesktopFileArchiver\\data' }),
+      open_data_dir: () => p({ ok: true, path: 'C:\\Users\\Demo\\AppData\\Local\\DesktopFileArchiver\\data' }),
       save_settings: (data) => {
-        Object.assign(mockSettings, data || {});
+        const {api_key, clear_key, ...visible} = data || {};
+        Object.assign(mockSettings, visible);
         return p({ ok: true, settings: { ...mockSettings } });
       },
       test_connection: () => p({ ok: false, message: '预览模式：未配置真实 API Key' }),
@@ -245,9 +268,14 @@
         folderStore.splice(idx, 1);
         return p({ ok: true, deleted_batches: 0 });
       },
-      generate_samples: () => p({ ok: true, folder: 'C:\\Temp\\示例', created: FILES.map((f) => f[0]), errors: [] }),
-      execute_archive: (folderId, folderPath, selected) => {
-        const list = Array.isArray(selected) ? selected : [];
+      generate_samples: (_, compare) => p({ok:true, folder:compare?'D:\\演示\\同后缀对照':'D:\\演示\\杂乱文件夹',
+        created:(compare?comparison:scanFiles).map(f=>f.name),errors:[]}),
+      execute_archive: (rev, selected) => {
+        const list = selected.map(it => {
+          const row = choices.find(x=>x.file_id===it.file_id);
+          return {...it,path:current.find(f=>f.file_id===it.file_id).path,
+            ai_reason:row.reason,ai_original_folder:row.target_folder};
+        });
         const newId = Math.max(0, ...batches.map((b) => b.id)) + 1;
         const results = list.map((it) => {
           if (String(it.path || '').indexOf('现场照片') >= 0) {
@@ -289,7 +317,11 @@
           seen.add(key);
           suggestions.push({ ...cand, target_folder: finalFolder, sample_filename: baseName(it.path) });
         });
-        return p({ ok: true, batch_id: newId, moved, failed, total: list.length, results, rule_suggestions: suggestions });
+        const report = {scanned:current.length, moved, failed, unselected:current.length-list.length,
+          manual:suggestions.length, duplicate_groups:0,hits:0};
+        batches[0].report_json = JSON.stringify(report);
+        return p({ok:true,batch_id:newId,moved,failed,report,revision:++revision,
+          total:list.length,results,rule_suggestions:suggestions});
       },
       rollback: (id) => {
         const batch = batches.find((b) => b.id === Number(id));
@@ -297,7 +329,7 @@
         if (batch.status === 'rolled_back') return p({ ok: false, error: '该批次已撤销，无需重复操作' });
         const results = [];
         (opsByBatch[id] || []).forEach((op) => {
-          if (op.op_status !== 'moved') return;
+          if (!['moved','rollback_failed'].includes(op.op_status)) return;
           op.op_status = 'rolled_back';
           results.push({
             op_id: op.id, status: 'rolled_back', original_path: op.original_path,

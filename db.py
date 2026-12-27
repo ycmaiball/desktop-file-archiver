@@ -11,6 +11,7 @@
 所有模块都通过本文件真实读写数据库，不使用任何硬编码假数据。
 每次操作使用独立连接（pywebview 的 js_api 运行在多线程环境，避免跨线程复用连接）。
 """
+import json
 import sqlite3
 import datetime
 import threading
@@ -96,6 +97,7 @@ def get_conn():
     ensure_dirs()
     conn = sqlite3.connect(DB_PATH, timeout=20)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA secure_delete = ON")
     conn.execute("PRAGMA foreign_keys = ON")
     try:
         yield conn
@@ -111,11 +113,25 @@ def init_db() -> None:
     """初始化数据库结构与默认配置（幂等，可重复调用）。"""
     with _lock, get_conn() as conn:
         conn.executescript(SCHEMA)
-        # 兼容旧版数据库：file_operations 增加“AI 原始建议目录”列。
-        # 偏好自学习依赖这一列找出被用户手动改过分类的文件，但旧库没有该列。
-        cols = {row["name"] for row in conn.execute("PRAGMA table_info(file_operations)").fetchall()}
-        if "ai_original_folder" not in cols:
-            conn.execute("ALTER TABLE file_operations ADD COLUMN ai_original_folder TEXT DEFAULT ''")
+        # 可反复执行的增量迁移。旧记录不猜测原始建议、文件身份或目录归属。
+        upgrades = {
+            "file_operations": {
+                "ai_original_folder": "TEXT DEFAULT ''",
+                "file_identity": "TEXT DEFAULT ''",
+                "created_dirs": "TEXT DEFAULT '[]'",
+                "decision": "TEXT DEFAULT '{}'",
+            },
+            "archive_batches": {"report_json": "TEXT DEFAULT '{}'"},
+            "custom_rules": {
+                "hit_count": "INTEGER NOT NULL DEFAULT 0",
+                "correction_count": "INTEGER NOT NULL DEFAULT 0",
+            },
+        }
+        for table, columns in upgrades.items():
+            cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+            for col, definition in columns.items():
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {definition}")
         for key, value in DEFAULT_SETTINGS.items():
             conn.execute(
                 "INSERT OR IGNORE INTO app_settings(key, value) VALUES(?, ?)",
@@ -204,6 +220,8 @@ def get_settings() -> dict:
 
 
 def save_settings(data: dict) -> dict:
+    if data.get("api_key"):
+        raise ValueError("接口密钥只能存入系统凭据库")
     with _lock, get_conn() as conn:
         for key, value in data.items():
             conn.execute(
@@ -290,9 +308,12 @@ def update_rule(rule_id: int, pattern: str, match_type: str, target_folder: str,
         if not row:
             return None
         new_enabled = row["enabled"] if enabled is None else (1 if enabled else 0)
+        same = (row["pattern"], row["match_type"], row["target_folder"]) == (pattern, match_type, target_folder)
         conn.execute(
-            "UPDATE custom_rules SET pattern = ?, match_type = ?, target_folder = ?, enabled = ? WHERE id = ?",
-            (pattern, match_type, target_folder, new_enabled, int(rule_id)),
+            "UPDATE custom_rules SET pattern = ?, match_type = ?, target_folder = ?, enabled = ?, "
+            "hit_count = ?, correction_count = ? WHERE id = ?",
+            (pattern, match_type, target_folder, new_enabled,
+             row["hit_count"] if same else 0, row["correction_count"] if same else 0, int(rule_id)),
         )
         row = conn.execute("SELECT * FROM custom_rules WHERE id = ?", (int(rule_id),)).fetchone()
         return _row_to_dict(row)
@@ -328,7 +349,8 @@ def list_batches() -> list:
     sql = """
         SELECT b.*, f.path AS folder_path, f.alias AS folder_alias,
                (SELECT COUNT(*) FROM file_operations o WHERE o.batch_id = b.id) AS op_count,
-               (SELECT COUNT(*) FROM file_operations o WHERE o.batch_id = b.id AND o.op_status = 'moved') AS moved_count
+               (SELECT COUNT(*) FROM file_operations o WHERE o.batch_id = b.id AND o.op_status IN ('moved','rollback_failed')) AS moved_count,
+           (SELECT COUNT(*) FROM file_operations o WHERE o.batch_id=b.id AND o.op_status='rollback_failed') AS retry_count
         FROM archive_batches b
         LEFT JOIN folders f ON b.folder_id = f.id
         ORDER BY b.id DESC
@@ -359,17 +381,35 @@ def delete_batch(batch_id: int) -> None:
 # --------------------------------------------------------------------------
 def add_operation(batch_id, original_path, new_path, ai_category, ai_reason,
                   is_duplicate=0, duplicate_group="", op_status="moved", error_msg="",
-                  ai_original_folder="") -> int:
+                  ai_original_folder="", file_identity="", created_dirs=None, decision=None) -> int:
     with _lock, get_conn() as conn:
         cur = conn.execute(
             "INSERT INTO file_operations(batch_id, original_path, new_path, ai_category, ai_reason, "
-            "is_duplicate, duplicate_group, op_status, error_msg, ai_original_folder) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            "is_duplicate, duplicate_group, op_status, error_msg, ai_original_folder, "
+            "file_identity, created_dirs, decision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (batch_id, original_path, new_path, ai_category, ai_reason,
              1 if is_duplicate else 0, duplicate_group or "", op_status, error_msg or "",
-             ai_original_folder or ""),
+             ai_original_folder or "", file_identity, json.dumps(created_dirs or [], ensure_ascii=False),
+             json.dumps(decision or {}, ensure_ascii=False)),
         )
         return cur.lastrowid
+
+
+def record_move(op_id: int, decision: dict) -> None:
+    """一次实移只统计一次规则命中，反复预览不重复计数。"""
+    with _lock, get_conn() as conn:
+        cur = conn.execute("UPDATE file_operations SET op_status='moved' WHERE id=? AND op_status='moving'",
+                           (op_id,))
+        if cur.rowcount and decision.get("rule_id"):
+            conn.execute("UPDATE custom_rules SET hit_count=hit_count+1, "
+                         "correction_count=correction_count+? WHERE id=?",
+                         (int(bool(decision.get("folder_changed"))), decision["rule_id"]))
+
+
+def save_report(batch_id, report):
+    with _lock, get_conn() as conn:
+        conn.execute("UPDATE archive_batches SET report_json=? WHERE id=?",
+                     (json.dumps(report, ensure_ascii=False), int(batch_id)))
 
 
 def list_operations(batch_id: int) -> list:
@@ -430,6 +470,8 @@ def search_operations(keyword: str, limit: int = 300) -> list:
 # --------------------------------------------------------------------------
 def stats() -> dict:
     with get_conn() as conn:
+        reports = [json.loads(row["report_json"]) for row in conn.execute(
+            "SELECT report_json FROM archive_batches WHERE report_json != '{}'")]
         total_moved = conn.execute(
             "SELECT COUNT(*) AS c FROM file_operations WHERE op_status = 'moved'"
         ).fetchone()["c"]
@@ -464,6 +506,10 @@ def stats() -> dict:
 
     return {
         "total_files": total_moved,
+        "ai_considered": sum(r.get("considered", 0) for r in reports),
+        "ai_accepted": sum(r.get("accepted", 0) for r in reports),
+        "rule_hits": sum(r.get("hits", 0) for r in reports),
+        "manual_edits": sum(r.get("manual", 0) for r in reports),
         "duplicate_files": duplicate_count,
         "batch_total": batch_total,
         "batch_applied": batch_applied,
