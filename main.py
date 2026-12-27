@@ -93,11 +93,42 @@ def _probe(window):
         )
         if not ok:
             raise RuntimeError("未能打开记录页或加载分析组件")
+        # 仅在发布测试指定了独立空库时，验证包内的文档依赖及真实 JS 参数传递。
+        if os.environ.get("ARCHIVER_PROBE_SAMPLES") == "1" and os.environ.get("ARCHIVER_DB"):
+            _probe_samples(window)
         logging.info("PROBE_OK bootstrap history review")
     except Exception:
         logging.exception("PROBE_FAILED")
     finally:
         window.destroy()
+
+
+def _probe_samples(window):
+    import json
+    import tempfile
+    import time
+    import scanner
+    from sample_gen import generate_sample_folder
+    with tempfile.TemporaryDirectory() as root:
+        batch = generate_sample_folder(root)
+        if len(batch.get("created", [])) != 10:
+            raise RuntimeError("生成多格式自测文件失败")
+        sample = scanner.scan_folder(root, vision_enabled=True)
+        docs = [f for f in sample["files"] if f["summary"]]
+        images = [f for f in sample["files"] if f["thumb"]]
+        logging.info("PROBE_SAMPLES docs=%d images=%d", len(docs), len(images))
+        if len(docs) != 8 or len(images) != 2:
+            raise RuntimeError("打包后文档或图像依赖不可用")
+        window.evaluate_js(
+            "window.__sampleTest=false;"
+            "(async()=>{const r=await window.pywebview.api.scan(" + json.dumps(root) + ", false);"
+            "window.__sampleTest=!!(r.ok && r.items.length===10 && r.revision);})();"
+        )
+        for _ in range(60):
+            if window.evaluate_js("window.__sampleTest"):
+                return
+            time.sleep(0.1)
+        raise RuntimeError("打包后扫描预览未就绪")
 
 
 def main():

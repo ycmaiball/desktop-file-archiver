@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Language="2052" Codepage="936" Name="桌面文件智能归档管家"
+           Version="$(var.AppVersion)" Manufacturer="The Desktop File Archiver Authors"
+           UpgradeCode="477CD33C-EAD3-4F40-B8CF-0139FF783FE5">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             InstallPrivileges="limited" Platform="x64" SummaryCodepage="936"
+             Description="桌面文件智能归档管家 $(var.AppVersion)" />
+    <MajorUpgrade DowngradeErrorMessage="此用户已经安装了更新版本的归档管家。" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="none" />
+    <Icon Id="ArchiverIcon" SourceFile="build\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="ArchiverIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/ycmaiball/desktop-file-archiver" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+          <Directory Id="INSTALLFOLDER" Name="DesktopFileArchiver">
+            <Component Id="Archiver" Guid="36B99EDE-CCCA-41F2-9A23-0387DCEBF158" Win64="yes">
+              <File Id="AppExe" Name="desktop-file-archiver.exe" Source="dist\desktop-file-archiver.exe" />
+              <RegistryValue Root="HKCU" Key="Software\DesktopFileArchiver" Name="Version"
+                             Value="[ProductVersion]" Type="string" KeyPath="yes" />
+              <RemoveFolder Id="AppDir" On="uninstall" />
+              <Shortcut Id="StartShortcut" Directory="ProgramMenuFolder" Name="桌面文件智能归档管家"
+                        Target="[#AppExe]" WorkingDirectory="INSTALLFOLDER" Icon="ArchiverIcon" />
+            </Component>
+          </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+    <Feature Id="Main" Title="桌面文件智能归档管家" Level="1">
+      <ComponentRef Id="Archiver" />
+    </Feature>
+
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="build\license.rtf" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="启动桌面文件智能归档管家" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#AppExe]" />
+    <CustomAction Id="StartArchiver" BinaryKey="WixCA" DllEntry="WixShellExec"
+                  Impersonate="yes" Return="ignore" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="StartArchiver"
+               Order="1">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed</Publish>
+    </UI>
+  </Product>
+</Wix>

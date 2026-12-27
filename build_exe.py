@@ -1,38 +1,27 @@
-# -*- coding: utf-8 -*-
-"""打包入口包装器。
-
-背景：Python 3.10.0 自带的 dis 模块在处理某些较大的字节码常量表时存在已知缺陷
-（dis._get_const_info 会抛 IndexError: tuple index out of range，Pillow 的 Image.py 会触发），
-导致 PyInstaller 在分析阶段崩溃。这里在调用 PyInstaller 之前对其做一次安全兜底补丁，
-只影响打包期的静态分析，不影响应用运行。
-
-用法：
-    py build_exe.py
-等价于：
-    py -m PyInstaller --noconfirm --clean archiver.spec
-"""
-import dis
+"""在项目根目录执行 python build_exe.py，生成 Windows x64 便携程序。"""
+from pathlib import Path
 import sys
 
-if not getattr(dis, "_archiver_safe_patched", False):
-    _orig_get_const_info = dis._get_const_info
+from PIL import Image, ImageDraw
+from PyInstaller.__main__ import run
 
-    def _safe_get_const_info(arg, const_list):
-        try:
-            return _orig_get_const_info(arg, const_list)
-        except IndexError:
-            # 越界常量仅用于 LOAD_CONST，对导入关系分析无影响，安全跳过
-            return (None, "")
 
-    dis._get_const_info = _safe_get_const_info
-    dis._archiver_safe_patched = True
+def make_icon():
+    """绘制纸质归档盒，在小图标尺寸下保留高对比度。"""
+    target = Path("build/icon.ico")
+    target.parent.mkdir(exist_ok=True)
+    canvas = Image.new("RGBA", (256, 256))
+    draw = ImageDraw.Draw(canvas)
+    draw.rounded_rectangle((4, 4, 252, 252), 52, "#223c34")
+    draw.rounded_rectangle((57, 47, 199, 90), 10, "#d6b982")
+    draw.rounded_rectangle((43, 67, 213, 116), 10, "#fff9eb")
+    draw.rounded_rectangle((34, 91, 222, 207), 16, "#f1dfb9")
+    draw.rounded_rectangle((28, 88, 228, 121), 9, "#fff8e5")
+    draw.rounded_rectangle((89, 142, 167, 179), 9, "#b5452d")
+    draw.rounded_rectangle((103, 156, 153, 165), 4, "#fff8e5")
+    canvas.save(target, sizes=[(n, n) for n in (16, 20, 24, 32, 48, 64, 128, 256)])
 
-from PyInstaller.__main__ import run  # noqa: E402
 
 if __name__ == "__main__":
-    argv = sys.argv[1:]
-    spec = "archiver.spec"
-    if argv and argv[0].endswith(".spec"):
-        spec = argv.pop(0)
-    args = [spec, "--noconfirm", "--clean"] + argv
-    run(args)
+    make_icon()
+    run(["archiver.spec", "--noconfirm", "--clean", *sys.argv[1:]])
