@@ -2,7 +2,7 @@
 
 老师要你补交上周的实验报告，目录里却有初稿、修订版、终版和“终版(1)”。归档管家能把这些稿件收进一条版本记录，逐行核对变化，标记真正提交的版本。取回旧稿时另存副本，今天的修改照常保留。
 
-**Windows x64 · v1.6.1**　[下载 MSI 安装版](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.1/desktop-file-archiver-v1.6.1.msi) · [下载 EXE 便携版](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.1/desktop-file-archiver-v1.6.1.exe) · [练习与说明材料](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.1/desktop-file-archiver-v1.6.1-materials.zip) · [版本说明与校验值](https://github.com/ycmaiball/desktop-file-archiver/releases/tag/v1.6.1)
+**Windows x64 · v1.6.2**　[下载 MSI 安装版](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.2/desktop-file-archiver-v1.6.2.msi) · [下载 EXE 便携版](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.2/desktop-file-archiver-v1.6.2.exe) · [练习与说明材料](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.2/desktop-file-archiver-v1.6.2-materials.zip) · [版本说明与校验值](https://github.com/ycmaiball/desktop-file-archiver/releases/tag/v1.6.2)
 
 ![版本对比显示实验报告从 V02 到 V03 的两处新增和一处修改](docs/screenshot-versions-diff.png)
 
@@ -30,7 +30,7 @@
 
 ## 安装与智能归档
 
-1. 在 Windows 10 或 11 x64 上运行 MSI。安装到当前账户，完成后启动，也可从开始菜单打开。选择便携版时，把 EXE 放到可写目录后双击。两种版本均需要 Edge WebView2 运行时。
+1. 在 Windows 10 或 11 x64 上运行 MSI。接受许可后，在“安装位置与快捷方式”页点“浏览”或直接输入当前账户可写的专用目录。默认勾选“在桌面创建快捷方式”，取消后仍可从开始菜单打开。选择便携版时，把 EXE 放到可写目录后双击。两种版本均需要 Edge WebView2 运行时。
 2. 在首页点 **生成测试文件夹 → 同后缀对照**，选择一个存放位置。程序另建子目录，生成六份虚构文本。点 **立即扫描该目录**。在没有个人规则时，本地预览将其都归入“文档资料”。
 3. 在 **规则与设置** 填入兼容 `/chat/completions` 的服务地址、模型名和必要的密钥，测试连接并保存。远程服务需要 HTTPS。本机已运行兼容模型服务时可用 `http://127.0.0.1:11434/v1` 这样的回环地址，模型名须与实际部署相符。安装包不附带模型或共享密钥。
 4. 回到 **智能归档**，检查勾选范围和练习指令，点 **AI 智能分析**。选择允许读取摘要的方式，确认接收方与文件清单。通过 **查看分析步骤** 了解本次调用，用 **对比本地与 AI 建议** 核对资料归属。分类依据不足时可以保留原文件。
@@ -69,6 +69,12 @@
 - 移动前检查原件标识和目标路径。完全就位的文件直接跳过，同名冲突按设置加序号或提示失败。不会主动删除重复文件。已有文件请自行备份。
 - 撤回会检查已归档文件。原位置重名时另存为 `_还原_N`。若文件被占用，关闭占用它的程序后重试。文件丢失、被替换或被修改时请先核对。删除历史会移除对应的撤回入口，保留磁盘文件。
 - 默认跳过隐藏项、链接、部分系统和临时后缀及超过 200 MB 的文件。加密文档、旧式 Office 格式和扫描版 PDF 可能提取不到正文。
+
+## 安装位置与桌面快捷方式
+
+- 默认安装在当前账户的 `%LOCALAPPDATA%\DesktopFileArchiver`。如已有同名桌面快捷方式，勾选后会更新其目标，卸载时会移除安装程序创建的快捷方式。
+- 从 v1.6.2 起记录 MSI 安装目录，以便后续升级沿用。便携版和旧版安装包的自定义目录需自行核对。更换安装位置不会自动迁移数据，请先退出软件并备份原目录下的 `data`。
+- 静默安装默认只添加开始菜单入口。可运行 `msiexec /i desktop-file-archiver-v1.6.2.msi /qn INSTALLFOLDER="D:\Apps\DesktopFileArchiver" DESKTOPSHORTCUT=1` 指定位置并创建桌面快捷方式。
 
 ## 从旧版升级
 

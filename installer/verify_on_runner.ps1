@@ -9,20 +9,23 @@ $portable = (Resolve-Path -LiteralPath 'dist/desktop-file-archiver.exe').Path
 $program = Join-Path $env:LOCALAPPDATA 'DesktopFileArchiver'
 $installed = Join-Path $program 'desktop-file-archiver.exe'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) '桌面文件智能归档管家.lnk'
+$desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) '桌面文件智能归档管家.lnk'
+$custom = Join-Path $env:RUNNER_TEMP '归档测试 Custom Folder'
 $registry = 'HKCU:\Software\DesktopFileArchiver'
-foreach ($path in @($program, $shortcut, $registry)) {
+foreach ($path in @($program, $shortcut, $desktop, $custom, $registry)) {
     if (Test-Path -LiteralPath $path) { throw 'Expected a clean test machine.' }
 }
 
-function Invoke-ArchiverPackage([string]$Action) {
-    $process = Start-Process -FilePath 'msiexec.exe' -WindowStyle Hidden -PassThru -Wait -ArgumentList @(
-        $Action, ('"{0}"' -f $msi), '/qn', '/norestart')
+function Invoke-ArchiverPackage([string]$Action, [string[]]$Properties = @()) {
+    $arguments = @($Action, ('"{0}"' -f $msi), '/qn', '/norestart') + $Properties
+    $process = Start-Process -FilePath 'msiexec.exe' -WindowStyle Hidden -PassThru -Wait -ArgumentList $arguments
     if ($process.ExitCode -ne 0) { throw "Windows Installer $Action failed with $($process.ExitCode)" }
 }
 
 $timer = [Diagnostics.Stopwatch]::StartNew()
 Invoke-ArchiverPackage '/i'
 try {
+    if (Test-Path -LiteralPath $desktop) { throw 'Silent install must not create an unrequested shortcut.' }
     if ((Get-FileHash -LiteralPath $installed).Hash -ne (Get-FileHash -LiteralPath $portable).Hash) {
         throw 'MSI content does not match portable EXE.'
     }
@@ -65,4 +68,31 @@ if ((Test-Path -LiteralPath $installed) -or (Test-Path -LiteralPath $shortcut)) 
 }
 if (!(Test-Path -LiteralPath $env:ARCHIVER_DB)) { throw 'Uninstall removed the database.' }
 Write-Output 'PASS uninstall and retention of local data'
+
+# Test the two options independently of the default install and its retained database.
+Invoke-ArchiverPackage '/i' -Properties @(('INSTALLFOLDER="{0}"' -f $custom), 'DESKTOPSHORTCUT=1')
+try {
+    $targetExe = Join-Path $custom 'desktop-file-archiver.exe'
+    if ((Get-FileHash -LiteralPath $targetExe).Hash -ne (Get-FileHash -LiteralPath $portable).Hash) {
+        throw 'Custom install failed.'
+    }
+    $saved = (Get-ItemProperty -LiteralPath $registry).InstallFolder
+    python -c "import os,sys; assert os.path.samefile(sys.argv[1], sys.argv[2])" $custom $saved
+    if ($LASTEXITCODE) { throw 'Install path was not saved.' }
+    foreach ($link in @($desktop, $shortcut)) {
+        if (!(Test-Path -LiteralPath $link)) { throw "Missing shortcut $link" }
+        $folder = $shell.NameSpace([IO.Path]::GetDirectoryName($link))
+        $destination = $folder.ParseName([IO.Path]::GetFileName($link)).GetLink.Path
+        python -c "import os,sys; assert os.path.samefile(sys.argv[1], sys.argv[2])" $destination $targetExe
+        if ($LASTEXITCODE) { throw "Wrong shortcut target for $link" }
+    }
+    Write-Output 'PASS custom folder, saved path and both shortcuts'
+} finally {
+    Invoke-ArchiverPackage '/x'
+}
+foreach ($path in @($desktop, $shortcut, $targetExe)) {
+    if (Test-Path -LiteralPath $path) { throw "Uninstall left $path" }
+}
+if (!(Test-Path -LiteralPath $env:ARCHIVER_DB)) { throw 'Original database missing.' }
+Write-Output 'PASS custom uninstall and cleanup'
 Get-FileHash -LiteralPath $portable, $msi | Format-List Hash,Path

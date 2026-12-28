@@ -11,6 +11,20 @@
     <Icon Id="ArchiverIcon" SourceFile="build\icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="ArchiverIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/ycmaiball/desktop-file-archiver" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <Property Id="INSTALLFOLDER" Secure="yes" />
+    <Property Id="DESKTOPSHORTCUT" Secure="yes" />
+    <Property Id="PREVIOUSFOLDER">
+      <RegistrySearch Id="FindInstallFolder" Root="HKCU" Key="Software\DesktopFileArchiver"
+                      Name="InstallFolder" Type="raw" Win64="yes" />
+    </Property>
+    <SetProperty Id="INSTALLFOLDER" Value="[PREVIOUSFOLDER]" Before="CostInitialize" Sequence="both">
+      PREVIOUSFOLDER AND NOT INSTALLFOLDER
+    </SetProperty>
+    <!-- Initialize in the interactive UI only so clearing the box survives the execute sequence. -->
+    <SetProperty Id="DESKTOPSHORTCUT" Value="1" Before="CostInitialize" Sequence="ui">
+      UILevel = 5 AND NOT Installed AND NOT DESKTOPSHORTCUT
+    </SetProperty>
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="LocalAppDataFolder">
@@ -19,6 +33,8 @@
               <File Id="AppExe" Name="desktop-file-archiver.exe" Source="dist\desktop-file-archiver.exe" />
               <RegistryValue Root="HKCU" Key="Software\DesktopFileArchiver" Name="Version"
                              Value="[ProductVersion]" Type="string" KeyPath="yes" />
+              <RegistryValue Root="HKCU" Key="Software\DesktopFileArchiver" Name="InstallFolder"
+                             Value="[INSTALLFOLDER]" Type="string" />
               <RemoveFolder Id="AppDir" On="uninstall" />
               <Shortcut Id="StartShortcut" Directory="ProgramMenuFolder" Name="桌面文件智能归档管家"
                         Target="[INSTALLFOLDER]desktop-file-archiver.exe" WorkingDirectory="INSTALLFOLDER" Icon="ArchiverIcon" />
@@ -26,12 +42,25 @@
           </Directory>
       </Directory>
       <Directory Id="ProgramMenuFolder" />
+      <Directory Id="DesktopFolder">
+        <Component Id="DesktopEntry" Guid="8E82A760-1DA5-4A77-9F5C-89CD6E6E7AC1" Win64="yes">
+          <Condition>DESKTOPSHORTCUT = "1"</Condition>
+          <RegistryValue Root="HKCU" Key="Software\DesktopFileArchiver" Name="DesktopShortcut"
+                         Type="integer" Value="1" KeyPath="yes" />
+          <Shortcut Id="DesktopShortcut" Name="桌面文件智能归档管家" Icon="ArchiverIcon"
+                    Target="[INSTALLFOLDER]desktop-file-archiver.exe" WorkingDirectory="INSTALLFOLDER" />
+        </Component>
+      </Directory>
     </Directory>
     <Feature Id="Main" Title="桌面文件智能归档管家" Level="1">
       <ComponentRef Id="Archiver" />
+      <ComponentRef Id="DesktopEntry" />
     </Feature>
 
-    <UIRef Id="WixUI_Minimal" />
+    <UIRef Id="WixUI_Common" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="WixUI_Mode" Value="InstallDir" />
+    <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
     <WixVariable Id="WixUILicenseRtf" Value="build\license.rtf" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="启动桌面文件智能归档管家" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
@@ -39,6 +68,64 @@
     <CustomAction Id="StartArchiver" BinaryKey="WixCA" DllEntry="WixShellExec"
                   Impersonate="yes" Return="ignore" />
     <UI>
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Microsoft YaHei UI" Size="9" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Microsoft YaHei UI" Size="10" Bold="yes" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Microsoft YaHei UI" Size="12" />
+      <DialogRef Id="BrowseDlg" />
+      <DialogRef Id="DiskCostDlg" />
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="LicenseAgreementDlg">NOT Installed</Publish>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg">Installed AND PATCH</Publish>
+      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg">1</Publish>
+      <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="ArchiverOptions">LicenseAccepted = 1</Publish>
+      <Publish Dialog="BrowseDlg" Control="OK" Event="DoAction" Value="WixUIValidatePath" Order="3">1</Publish>
+      <Publish Dialog="BrowseDlg" Control="OK" Event="SpawnDialog" Value="InvalidDirDlg" Order="4">NOT WIXUI_INSTALLDIR_VALID = "1"</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ArchiverOptions" Order="1">NOT Installed</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2">Installed AND NOT PATCH</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="3">Installed AND PATCH</Publish>
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999">1</Publish>
+      <Dialog Id="ArchiverOptions" Width="370" Height="270" Title="[ProductName] 安装向导">
+        <Control Id="Folder" Type="PathEdit" Property="WIXUI_INSTALLDIR" Indirect="yes"
+                 X="20" Y="79" Width="253" Height="19" />
+        <Control Id="ChangeFolder" Type="PushButton" X="281" Y="78" Width="69" Height="20" Text="浏览(&amp;B)...">
+          <Publish Property="_BrowseProperty" Value="[WIXUI_INSTALLDIR]">1</Publish>
+          <Publish Event="SpawnDialog" Value="BrowseDlg">1</Publish>
+        </Control>
+        <Control Id="DesktopChoice" Type="CheckBox" X="20" Y="144" Width="322" Height="18"
+                 Property="DESKTOPSHORTCUT" CheckBoxValue="1" Text="在桌面创建快捷方式(&amp;D)" />
+        <Control Id="Back" Type="PushButton" X="179" Y="242" Width="58" Height="18" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="LicenseAgreementDlg">1</Publish>
+        </Control>
+        <Control Id="Next" Type="PushButton" X="239" Y="242" Width="58" Height="18" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="SetTargetPath" Value="[WIXUI_INSTALLDIR]">1</Publish>
+          <Publish Event="DoAction" Value="WixUIValidatePath">1</Publish>
+          <Publish Event="SpawnDialog" Value="InvalidDirDlg">NOT WIXUI_INSTALLDIR_VALID = "1"</Publish>
+          <Publish Event="NewDialog" Value="VerifyReadyDlg">WIXUI_INSTALLDIR_VALID = "1"</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="303" Y="242" Width="57" Height="18" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+        <Control Id="Title" Type="Text" X="20" Y="13" Width="320" Height="22"
+                 Text="{\WixUI_Font_Title}安装位置与快捷方式" />
+        <Control Id="Separator" Type="Line" X="0" Y="41" Width="370" Height="1" />
+        <Control Id="FolderLabel" Type="Text" X="20" Y="57" Width="330" Height="15" Text="安装到以下文件夹（仅当前用户）" />
+        <Control Id="FolderNote" Type="Text" X="20" Y="105" Width="330" Height="32"
+                 Text="请选择有写入权限的专用文件夹。升级时建议沿用原目录，换目录不会自动迁移原有数据。" />
+        <Control Id="DesktopNote" Type="Text" X="32" Y="166" Width="312" Height="32"
+                 Text="勾选后会更新桌面上的同名快捷方式。也可以从开始菜单启动程序。" />
+        <Control Id="Footer" Type="Line" X="0" Y="231" Width="370" Height="1" />
+      </Dialog>
       <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="StartArchiver"
                Order="1">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed</Publish>
     </UI>
