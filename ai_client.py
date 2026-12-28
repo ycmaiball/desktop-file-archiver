@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import time
+from urllib.parse import urlsplit
 import requests
 
 from credentials import endpoint, local_endpoint as _is_local_url
@@ -47,6 +48,8 @@ MAX_VISION_FILES = 6
 # 额度生成 reasoning_content，再输出最终 JSON；2000 在几十个文件时会被
 # 思考过程耗尽，导致 content 为空，所以这里给足额度。
 TEXT_MAX_TOKENS = 8000
+# 测试只需很短的回答，但兼容服务可能把思考和最终回答计入同一上限。
+PROBE_MAX_TOKENS = 1024
 
 
 class AIError(Exception):
@@ -103,7 +106,7 @@ def _chat_url(base_url: str) -> str:
 
 
 def chat_completion(settings: dict, messages: list, timeout: int = 90,
-                    max_tokens: int = 2000, model: str = None) -> str:
+                    max_tokens: int = 2000, model: str = None, *, probe=False) -> str:
     """调用 OpenAI 兼容的 /chat/completions 接口，返回文本内容。
 
     model 参数用于视觉模型与主模型分离：传 None 时使用主模型。
@@ -123,6 +126,9 @@ def chat_completion(settings: dict, messages: list, timeout: int = 90,
         "max_tokens": max_tokens,
         "stream": False,
     }
+    # 只在官方端点的连通性探测中使用厂商参数，保留实际任务的推理设置。
+    if probe and urlsplit(url).hostname == "api.deepseek.com":
+        payload["thinking"] = {"type": "disabled"}
 
     try:
         with requests.Session() as session:
@@ -151,7 +157,11 @@ def chat_completion(settings: dict, messages: list, timeout: int = 90,
         content = choice["message"].get("content")
     except (KeyError, IndexError, ValueError, AttributeError, TypeError):
         raise AIError("接口返回格式异常，请检查模型是否支持聊天补全") from None
+    if probe and choice.get("finish_reason") == "length":
+        raise AIOutputError("接口已响应，但测试回复达到输出上限。请重试或选择非思考模型。")
     if not isinstance(content, str) or not content.strip():
+        if probe:
+            raise AIOutputError("接口已响应，但模型没有返回测试文本。请检查模型配置后重试。")
         finish = choice.get("finish_reason", "unknown")
         usage = data.get("usage")
         details = usage.get("completion_tokens_details") if isinstance(usage, dict) else None
@@ -355,7 +365,8 @@ def test_vision(settings: dict) -> dict:
         ],
     }]
     try:
-        chat_completion(settings, messages, timeout=30, max_tokens=20, model=model)
+        chat_completion(settings, messages, timeout=30, max_tokens=PROBE_MAX_TOKENS,
+                        model=model, probe=True)
         return {"ok": True, "message": "视觉模型可用"}
     except AIError as e:
         return {"ok": False, "message": str(e)}
@@ -369,15 +380,21 @@ def test_connection(settings: dict) -> dict:
             settings,
             [{"role": "user", "content": "请只回复两个字：正常"}],
             timeout=30,
-            max_tokens=20,
+            max_tokens=PROBE_MAX_TOKENS,
+            probe=True,
         )
         latency = int((time.time() - start) * 1000)
         message = f"连接成功，耗时 {latency} ms"
         # 视觉开关打开时，额外验证视觉模型是否支持图片输入
         if str(settings.get("vision_enabled", "0")) == "1":
             vr = test_vision(settings)
-            message += "；视觉模型：" + ("可用" if vr.get("ok") else f"不可用（{vr.get('message')}）")
+            if not vr.get("ok"):
+                return {"ok": False, "warning": True, "latency": latency,
+                        "message": f"文本模型{message}。视觉测试未通过。{vr.get('message')}"}
+            message += "，视觉模型可用"
         return {"ok": True, "message": message, "latency": latency}
+    except AIOutputError as e:
+        return {"ok": False, "warning": True, "message": str(e)}
     except AIError as e:
         return {"ok": False, "message": str(e)}
 

@@ -47,6 +47,9 @@ try {
     if (!$closed -or $process.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern 'PROBE_OK' -Quiet)) {
         throw 'Application verification failed.'
     }
+    if (!(Select-String -LiteralPath $log -Pattern 'PROBE_TLS_OK' -Quiet)) {
+        throw 'Packaged TLS context self-test failed.'
+    }
     if (!(Select-String -LiteralPath $log -Pattern 'PROBE_FINDER body=ok fts=True' -Quiet)) {
         throw 'Full-text search self-test failed.'
     }

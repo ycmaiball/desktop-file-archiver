@@ -42,6 +42,68 @@ class Vault(dict):
         self.pop(name, None)
 
 
+class ConnectionProbeTests(unittest.TestCase):
+    def setUp(self):
+        self.settings = {"api_base_url": "https://api.deepseek.com/v1/",
+                         "model_name": "deepseek-flash"}
+        patcher = patch.object(ai.requests.Session, "post")
+        self.post = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.post.return_value.status_code = 200
+        self.post.return_value.json.return_value = self.answer()
+
+    @staticmethod
+    def answer(text="正常", finish="stop"):
+        return {"choices": [{"message": {"content": text}, "finish_reason": finish}],
+                "usage": {"completion_tokens_details": {"reasoning_tokens": 20}}}
+
+    def test_deepseek_probes_only(self):
+        self.settings.update(vision_enabled="1", vision_model="vision")
+        result = ai.test_connection(self.settings)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.post.call_count, 2)
+        for call, name in zip(self.post.call_args_list, ("deepseek-flash", "vision")):
+            payload = call.kwargs["json"]
+            self.assertEqual(payload["model"], name)
+            self.assertGreaterEqual(payload["max_tokens"], 512)
+            self.assertEqual(payload["thinking"], {"type": "disabled"})
+        ai.chat_completion(self.settings, [], max_tokens=ai.TEXT_MAX_TOKENS)
+        normal = self.post.call_args.kwargs["json"]
+        self.assertNotIn("thinking", normal)
+        self.assertEqual(normal["max_tokens"], 8000)
+
+    def test_other_providers_do_not_get_vendor_parameters(self):
+        self.settings["api_base_url"] = "https://api.deepseek.com.example.org/v1"
+        self.assertTrue(ai.test_connection(self.settings)["ok"])
+        self.assertNotIn("thinking", self.post.call_args.kwargs["json"])
+
+    def test_empty_or_truncated_is_not_a_connection_failure_or_success(self):
+        for text, finish in (("", "length"), ("正", "length"), (None, "stop")):
+            self.post.return_value.json.return_value = self.answer(text, finish)
+            result = ai.test_connection(self.settings)
+            self.assertFalse(result["ok"])
+            self.assertTrue(result["warning"])
+            self.assertIn("接口已响应", result["message"])
+            self.assertNotIn("JSON", result["message"])
+            self.assertNotIn("文件数", result["message"])
+
+    def test_vision_failure_does_not_hide_text_success(self):
+        self.settings["vision_enabled"] = "1"
+        self.post.return_value.json.side_effect = [self.answer(), self.answer("", "length")]
+        result = ai.test_connection(self.settings)
+        self.assertTrue(result["warning"])
+        self.assertIn("文本模型连接成功", result["message"])
+        self.assertIn("视觉测试未通过", result["message"])
+
+    def test_invalid_key_still_fails_without_retry(self):
+        self.post.return_value.status_code = 401
+        result = ai.test_connection(self.settings)
+        self.assertFalse(result["ok"])
+        self.assertFalse(result.get("warning"))
+        self.assertIn("401", result["message"])
+        self.post.assert_called_once()
+
+
 class ReviewTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

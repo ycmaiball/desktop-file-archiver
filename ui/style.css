@@ -634,6 +634,7 @@ svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; 
 .input-with-btn input { flex: 1; }
 .test-result { margin-top: 14px; padding: 10px 13px; border-radius: 2px; font-size: 12.5px; border: 1px solid transparent; }
 .test-result.ok { background: var(--ok-soft); color: var(--ok); border-color: #c5dbd0; }
+.test-result.warn { background: #fff5dc; color: #805217; border-color: #e9d0a0; }
 .test-result.err { background: var(--bad-soft); color: var(--bad); border-color: #e9c4ba; }
 .ai-privacy { display: block; margin-top: 12px; }
 

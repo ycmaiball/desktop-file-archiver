@@ -78,6 +78,11 @@ def _probe(window):
         return
     import time
     try:
+        # 在打包后的环境中验证 TLS 依赖，离线运行，不使用任何接口密钥。
+        import ssl
+        import requests
+        ssl.create_default_context(cafile=requests.certs.where())
+        logging.info("PROBE_TLS_OK")
         deadline = time.monotonic() + 35
         while time.monotonic() < deadline:
             if window.evaluate_js("typeof booted !== 'undefined' && booted"):

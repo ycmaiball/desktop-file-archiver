@@ -1432,7 +1432,7 @@ async function testConnection() {
     vision_model: $('#setVisionModel').value.trim(),
   };
   const box = $('#aiTestResult');
-  box.classList.remove('hidden', 'ok', 'err');
+  box.classList.remove('hidden', 'ok', 'err', 'warn');
   box.textContent = '正在测试连接…';
   showLoading('正在测试 AI 连接…');
   try {
@@ -1441,6 +1441,10 @@ async function testConnection() {
       box.classList.add('ok');
       box.textContent = '✓ ' + (res.message || '连接成功');
       toast('AI 连接正常', 'success');
+    } else if (res && res.warning) {
+      box.classList.add('warn');
+      box.textContent = res.message;
+      toast('接口已响应，测试未完全通过', 'warn');
     } else {
       box.classList.add('err');
       box.textContent = '✗ ' + ((res && res.message) || '连接失败');

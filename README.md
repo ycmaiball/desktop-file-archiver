@@ -2,7 +2,7 @@
 
 老师要你补交上周的实验报告，目录里却有初稿、修订版、终版和“终版(1)”。归档管家能把这些稿件收进一条版本记录，逐行核对变化，标记真正提交的版本。取回旧稿时另存副本，今天的修改照常保留。
 
-**Windows x64 · v1.6.0**　[下载 MSI 安装版](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.0/desktop-file-archiver-v1.6.0.msi) · [下载 EXE 便携版](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.0/desktop-file-archiver-v1.6.0.exe) · [练习与说明材料](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.0/desktop-file-archiver-v1.6.0-materials.zip) · [版本说明与校验值](https://github.com/ycmaiball/desktop-file-archiver/releases/tag/v1.6.0)
+**Windows x64 · v1.6.1**　[下载 MSI 安装版](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.1/desktop-file-archiver-v1.6.1.msi) · [下载 EXE 便携版](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.1/desktop-file-archiver-v1.6.1.exe) · [练习与说明材料](https://github.com/ycmaiball/desktop-file-archiver/releases/download/v1.6.1/desktop-file-archiver-v1.6.1-materials.zip) · [版本说明与校验值](https://github.com/ycmaiball/desktop-file-archiver/releases/tag/v1.6.1)
 
 ![版本对比显示实验报告从 V02 到 V03 的两处新增和一处修改](docs/screenshot-versions-diff.png)
 
@@ -55,7 +55,7 @@
 | 仅本机模型 | 限制服务地址为 localhost、127.0.0.1 或 ::1。仍需自行确认该服务如何处理数据。 |
 | 图片识别 | 在设置中开启视觉功能，并在本次分析单独勾选。仅在许可范围内按需发送压缩图片，每次最多 6 张。 |
 
-程序不会把完整目录路径或整套本地规则作为模型的请求字段。文件名、指令、节选和图片本身可能含个人信息。请先核对内容及服务提供方的处理方式和费用。测试连接使用测试语句及可选示例图片。
+程序不会把完整目录路径或整套本地规则作为模型的请求字段。文件名、指令、节选和图片本身可能含个人信息。请先核对内容及服务提供方的处理方式和费用。测试连接使用测试语句及可选示例图片。v1.6.1 将测试输出上限设为 1024 token，测试 DeepSeek 官方接口时临时关闭思考。正式归档保留原设置。若测试提示接口已响应但回复不完整，可检查模型配置后重试。
 
 **调用限制**　一次分析最多 100 份，按每组 20 份、最多 3 轮规划处理。每次可在本地比对最多 128 MiB 内容，跨组资料不会一起比对。停止会阻止后续轮次，已发出的请求可能需要等本轮结束。服务不可用时可重试或选择本地规则。离线规则无法根据正文理解分科、社团通知等要求。
 
@@ -114,7 +114,7 @@ py -3.12 -m venv .venv
 
 界面测试需要 Node.js、Playwright 和 Edge。设置 `PYTHON_EXE` 为已装依赖的 Python 路径后运行 `node tests/ui.cjs`。脚本在临时目录通过标准输入连接真实 Python 接口，使用固定模型回复，覆盖授权、核对、纠偏、移动、撤回、故障与取消、寻档练习、关联跳转、扩词确认、索引管理、版本收录与恢复、定稿标记、差异对比及小窗口布局。浏览器打开 `ui/index.html?preview` 只加载演示数据。
 
-[v1.6.0 Windows 运行记录](https://github.com/ycmaiball/desktop-file-archiver/actions/runs/52094546783)显示 61 个单元测试、64 项基础自检和 21 项指令与视觉检查均已通过。托管测试机成功验证安装、菜单入口、WebView2 启动、PDF 寻档、重复稿件识别、版本对比、恢复副本及卸载后保留数据。本次静默安装至启动自检完成用时 21.02 秒，仅代表该测试环境。
+[Windows 构建记录](https://github.com/ycmaiball/desktop-file-archiver/actions/workflows/release.yml)包括隔离数据测试、MSI 安装、菜单入口、WebView2 启动、TLS 初始化、正文检索、版本对比、恢复副本及卸载数据保留检查。TLS 自检离线执行，无需密钥。
 
 ## 课程材料
 
